@@ -1,0 +1,82 @@
+{
+  "name": "gui-for-containers",
+  "version": "1.0.0",
+  "description": "GUIForContainers — lightweight Linux desktop GUI for Docker and Podman daemons",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"node scripts/watch-electron.js\" \"node scripts/wait-and-run.js\"",
+    "build:electron": "esbuild electron/main.ts --bundle --platform=node --target=node22 --external:electron --external:dockerode --external:tar-fs --outfile=dist-electron/main.js && esbuild electron/preload.ts --bundle --platform=node --target=node22 --external:electron --outfile=dist-electron/preload.js",
+    "build:ui": "vite build",
+    "build": "npm run build:ui && npm run build:electron",
+    "prestart": "npm run build",
+    "start": "electron . --no-sandbox",
+    "package:linux": "npm run build && electron-builder --linux AppImage deb"
+  },
+  "keywords": [
+    "containers",
+    "docker",
+    "podman",
+    "container-gui",
+    "electron",
+    "react",
+    "linux"
+  ],
+  "author": {
+    "name": "Tomasz Borowy",
+    "email": "borowy.tomasz@gmail.com"
+  },
+  "homepage": "https://github.com/tborowy/gui-for-containers",
+  "license": "MIT",
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "dockerode": "^5.0.1",
+    "lucide-react": "^1.72.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tar-fs": "^3.0.6",
+    "tar-stream": "^3.1.7"
+  },
+  "devDependencies": {
+    "@types/dockerode": "^4.0.2",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/tar-fs": "^2.0.4",
+    "@types/tar-stream": "^3.1.3",
+    "@vitejs/plugin-react": "^6.3.0",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^10.0.7",
+    "cross-env": "^10.1.0",
+    "electron": "^45.3.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.0",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.15",
+    "typescript": "^5.6.3",
+    "vite": "8.3.8"
+  },
+  "overrides": {
+    "minimatch": "^11.0.8"
+  },
+  "build": {
+    "appId": "io.github.tborowy.guiforcontainers",
+    "productName": "GUIForContainers",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Tools"
+    }
+  }
+}
