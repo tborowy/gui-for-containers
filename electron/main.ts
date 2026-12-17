@@ -11,7 +11,13 @@ import {
   ContainerItem,
   ContainerInspectData,
   ContainerStatsData,
+  ContainerStatsSummary,
   SystemStats,
+  StatsHistoryPoint,
+  StatsTimeRange,
+  SystemDiskUsage,
+  SystemPruneOptions,
+  SystemPruneResult,
   ImageItem,
   VolumeItem,
   NetworkItem,
@@ -134,6 +140,10 @@ function initDockerClient(connInput: DockerConnectionConfig | string): Docker {
   currentConfig = config;
 
   cleanupAllStreams();
+  systemHistory.length = 0;
+  containerHistory.clear();
+  prevContainerCounters.clear();
+  activeStatsCache.clear();
 
   if (config.type === 'tcp') {
     const host = config.host || '127.0.0.1';
@@ -316,8 +326,52 @@ function broadcastBuildUpdate(build: BuildItem) {
 }
 
 const activeStatsCache = new Map<string, ContainerStatsData>();
+const MAX_HISTORY_POINTS = 1800; // 1 hour at 2s intervals
+const systemHistory: StatsHistoryPoint[] = [];
+const containerHistory = new Map<string, StatsHistoryPoint[]>();
+const prevContainerCounters = new Map<
+  string,
+  { netIn: number; netOut: number; blkIn: number; blkOut: number; timestamp: number }
+>();
 let aggregateTimer: NodeJS.Timeout | null = null;
 let isUpdatingStats = false;
+
+function getDockerMemoryUsage(memStats: any): number {
+  if (!memStats) return 0;
+  const usage = memStats.usage || 0;
+  const stats = memStats.stats || {};
+  // Match Docker CLI `stats` behavior (cgroup v2: inactive_file, cgroup v1: total_inactive_file or cache)
+  const cache =
+    typeof stats.inactive_file === 'number'
+      ? stats.inactive_file
+      : typeof stats.total_inactive_file === 'number'
+      ? stats.total_inactive_file
+      : typeof stats.cache === 'number'
+      ? stats.cache
+      : 0;
+  return Math.max(0, usage - cache);
+}
+
+function pushHistoryPoint(list: StatsHistoryPoint[], point: StatsHistoryPoint) {
+  list.push(point);
+  if (list.length > MAX_HISTORY_POINTS) {
+    list.splice(0, list.length - MAX_HISTORY_POINTS);
+  }
+}
+
+function getRangeCutoffMs(range?: StatsTimeRange): number {
+  switch (range) {
+    case '1m':
+      return 60 * 1000;
+    case '5m':
+      return 5 * 60 * 1000;
+    case '1h':
+      return 60 * 60 * 1000;
+    case '15m':
+    default:
+      return 15 * 60 * 1000;
+  }
+}
 
 function parseDockerMemoryString(memStr: string): { usage: number; limit: number } {
   if (!memStr) return { usage: 0, limit: 0 };
@@ -359,6 +413,11 @@ interface CliStatItem {
   memoryUsage: number;
   memoryLimit: number;
   memPercent: number;
+  netInput: number;
+  netOutput: number;
+  blockInput: number;
+  blockOutput: number;
+  pids: number;
 }
 
 function getDockerCliConnectionArgs(): string[] {
@@ -536,7 +595,7 @@ function getDockerCliStats(): Promise<CliStatItem[]> {
       'stats',
       '--no-stream',
       '--format',
-      '{"id":"{{.Container}}","shortId":"{{.ID}}","cpu":"{{.CPUPerc}}","mem":"{{.MemUsage}}","memPerc":"{{.MemPerc}}"}',
+      '{"id":"{{.Container}}","shortId":"{{.ID}}","cpu":"{{.CPUPerc}}","mem":"{{.MemUsage}}","memPerc":"{{.MemPerc}}","net":"{{.NetIO}}","block":"{{.BlockIO}}","pids":"{{.PIDs}}"}',
     ];
 
     execFile('docker', cliArgs, { timeout: 6000 }, (err, stdout) => {
@@ -552,6 +611,9 @@ function getDockerCliStats(): Promise<CliStatItem[]> {
           const cpuVal = parseFloat((item.cpu || '').replace('%', '')) || 0;
           const mem = parseDockerMemoryString(item.mem || '');
           const memPercVal = parseFloat((item.memPerc || '').replace('%', '')) || 0;
+          const net = parseDockerMemoryString(item.net || '');
+          const block = parseDockerMemoryString(item.block || '');
+          const pidsVal = parseInt(String(item.pids || '0'), 10) || 0;
           results.push({
             id: item.id,
             shortId: item.shortId,
@@ -559,6 +621,11 @@ function getDockerCliStats(): Promise<CliStatItem[]> {
             memoryUsage: mem.usage,
             memoryLimit: mem.limit,
             memPercent: Math.round(memPercVal * 10) / 10,
+            netInput: net.usage,
+            netOutput: net.limit,
+            blockInput: block.usage,
+            blockOutput: block.limit,
+            pids: pidsVal,
           });
         } catch {}
       }
@@ -603,9 +670,27 @@ function startAggregateStatsLoop() {
               cpuPercent = Math.round(((cpuDelta / systemDelta) * onlineCpus * 100.0) * 10) / 10;
             }
 
-            const memUsage = stats.memory_stats?.usage || 0;
+            const memUsage = getDockerMemoryUsage(stats.memory_stats);
             const memLimit = stats.memory_stats?.limit || 1;
             const memPercent = Math.min(100, Math.round((memUsage / memLimit) * 10000) / 100);
+
+            let netIn = 0;
+            let netOut = 0;
+            const networks = stats.networks || {};
+            for (const iface of Object.keys(networks)) {
+              netIn += networks[iface].rx_bytes || 0;
+              netOut += networks[iface].tx_bytes || 0;
+            }
+
+            let blkIn = 0;
+            let blkOut = 0;
+            const blkio = stats.blkio_stats?.io_service_bytes_recursive || [];
+            for (const entry of blkio) {
+              if (entry.op === 'read' || entry.op === 'Read') blkIn += entry.value || 0;
+              if (entry.op === 'write' || entry.op === 'Write') blkOut += entry.value || 0;
+            }
+
+            const pids = stats.pids_stats?.current || 0;
 
             return {
               id: c.Id,
@@ -614,6 +699,11 @@ function startAggregateStatsLoop() {
               memoryUsage: memUsage,
               memoryLimit: memLimit,
               memPercent,
+              netInput: netIn,
+              netOutput: netOut,
+              blockInput: blkIn,
+              blockOutput: blkOut,
+              pids,
             } as CliStatItem;
           })
         );
@@ -623,17 +713,63 @@ function startAggregateStatsLoop() {
           .map((s) => s.value);
       }
 
+      const now = Date.now();
       const activeIds = new Set<string>();
+      const activeShortIds = new Set<string>();
       let totalMem = 0;
       let totalCpu = 0;
-      const statsMap: Record<string, { cpuPercent: number; memoryUsage: number; memoryLimit: number }> = {};
+      let totalNetIn = 0;
+      let totalNetOut = 0;
+      let totalNetRxRate = 0;
+      let totalNetTxRate = 0;
+      let totalBlkIn = 0;
+      let totalBlkOut = 0;
+      let totalBlkReadRate = 0;
+      let totalBlkWriteRate = 0;
+      let totalPids = 0;
+      const statsMap: Record<string, ContainerStatsSummary> = {};
 
       for (const item of statsItems) {
+        const key = item.shortId || item.id.substring(0, 12);
         activeIds.add(item.id);
-        activeIds.add(item.shortId);
+        activeIds.add(key);
+        activeShortIds.add(key);
+
+        const prev = prevContainerCounters.get(key);
+        let netRxRate = 0;
+        let netTxRate = 0;
+        let blockReadRate = 0;
+        let blockWriteRate = 0;
+
+        if (prev && now > prev.timestamp) {
+          const dtSec = (now - prev.timestamp) / 1000;
+          if (dtSec > 0) {
+            netRxRate = item.netInput >= prev.netIn ? Math.round((item.netInput - prev.netIn) / dtSec) : 0;
+            netTxRate = item.netOutput >= prev.netOut ? Math.round((item.netOutput - prev.netOut) / dtSec) : 0;
+            blockReadRate = item.blockInput >= prev.blkIn ? Math.round((item.blockInput - prev.blkIn) / dtSec) : 0;
+            blockWriteRate = item.blockOutput >= prev.blkOut ? Math.round((item.blockOutput - prev.blkOut) / dtSec) : 0;
+          }
+        }
+
+        prevContainerCounters.set(key, {
+          netIn: item.netInput,
+          netOut: item.netOutput,
+          blkIn: item.blockInput,
+          blkOut: item.blockOutput,
+          timestamp: now,
+        });
 
         totalMem += item.memoryUsage;
         totalCpu += item.cpu;
+        totalNetIn += item.netInput;
+        totalNetOut += item.netOutput;
+        totalNetRxRate += netRxRate;
+        totalNetTxRate += netTxRate;
+        totalBlkIn += item.blockInput;
+        totalBlkOut += item.blockOutput;
+        totalBlkReadRate += blockReadRate;
+        totalBlkWriteRate += blockWriteRate;
+        totalPids += item.pids;
 
         const cachedData: ContainerStatsData = {
           containerId: item.id,
@@ -641,41 +777,112 @@ function startAggregateStatsLoop() {
           memoryUsage: item.memoryUsage,
           memoryLimit: item.memoryLimit,
           memoryPercent: item.memPercent,
-          netInput: 0,
-          netOutput: 0,
-          blockInput: 0,
-          blockOutput: 0,
-          timestamp: Date.now(),
+          netInput: item.netInput,
+          netOutput: item.netOutput,
+          netRxRate,
+          netTxRate,
+          blockInput: item.blockInput,
+          blockOutput: item.blockOutput,
+          blockReadRate,
+          blockWriteRate,
+          pids: item.pids,
+          timestamp: now,
         };
 
         // Cache under both full ID and short ID so any lookup succeeds
         activeStatsCache.set(item.id, cachedData);
-        activeStatsCache.set(item.shortId, cachedData);
+        activeStatsCache.set(key, cachedData);
 
-        const summary = {
+        const summary: ContainerStatsSummary = {
           cpuPercent: item.cpu,
           memoryUsage: item.memoryUsage,
           memoryLimit: item.memoryLimit,
+          netInput: item.netInput,
+          netOutput: item.netOutput,
+          netRxRate,
+          netTxRate,
+          blockInput: item.blockInput,
+          blockOutput: item.blockOutput,
+          blockReadRate,
+          blockWriteRate,
+          pids: item.pids,
         };
         statsMap[item.id] = summary;
-        statsMap[item.shortId] = summary;
+        statsMap[key] = summary;
+
+        let hist = containerHistory.get(key);
+        if (!hist) {
+          hist = [];
+          containerHistory.set(key, hist);
+        }
+        pushHistoryPoint(hist, {
+          timestamp: now,
+          cpuPercent: item.cpu,
+          memoryBytes: item.memoryUsage,
+          memoryLimit: item.memoryLimit,
+          netRxRate,
+          netTxRate,
+          blockReadRate,
+          blockWriteRate,
+          netInput: item.netInput,
+          netOutput: item.netOutput,
+          blockInput: item.blockInput,
+          blockOutput: item.blockOutput,
+          pids: item.pids,
+        });
       }
 
-      // Clean up stopped/deleted containers from cache
+      // Clean up stopped/deleted containers from cache and stale histories (>1h old)
       for (const id of activeStatsCache.keys()) {
         if (!activeIds.has(id)) {
           activeStatsCache.delete(id);
         }
       }
+      for (const key of prevContainerCounters.keys()) {
+        if (!activeShortIds.has(key)) {
+          prevContainerCounters.delete(key);
+        }
+      }
+      const staleCutoff = now - 60 * 60 * 1000;
+      for (const [key, hist] of containerHistory.entries()) {
+        if (!activeShortIds.has(key) && (hist.length === 0 || hist[hist.length - 1].timestamp < staleCutoff)) {
+          containerHistory.delete(key);
+        }
+      }
 
       const allContainers = await docker.listContainers({ all: true });
+      const roundedCpu = Math.round(totalCpu * 10) / 10;
+
+      pushHistoryPoint(systemHistory, {
+        timestamp: now,
+        cpuPercent: roundedCpu,
+        memoryBytes: totalMem,
+        netRxRate: totalNetRxRate,
+        netTxRate: totalNetTxRate,
+        blockReadRate: totalBlkReadRate,
+        blockWriteRate: totalBlkWriteRate,
+        netInput: totalNetIn,
+        netOutput: totalNetOut,
+        blockInput: totalBlkIn,
+        blockOutput: totalBlkOut,
+        pids: totalPids,
+      });
 
       const sysStats: SystemStats = {
-        totalCpuPercent: Math.round(totalCpu * 10) / 10,
+        totalCpuPercent: roundedCpu,
         totalMemoryBytes: totalMem,
+        totalNetInput: totalNetIn,
+        totalNetOutput: totalNetOut,
+        netRxRate: totalNetRxRate,
+        netTxRate: totalNetTxRate,
+        totalBlockInput: totalBlkIn,
+        totalBlockOutput: totalBlkOut,
+        blockReadRate: totalBlkReadRate,
+        blockWriteRate: totalBlkWriteRate,
+        totalPids,
         runningContainersCount: statsItems.length,
         totalContainersCount: allContainers.length,
-        timestamp: Date.now(),
+        timestamp: now,
       };
 
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -770,6 +977,10 @@ function createWindow() {
     mainWindow = null;
     if (isQuitting) {
       cleanupAllStreams();
+  systemHistory.length = 0;
+  containerHistory.clear();
+  prevContainerCounters.clear();
+  activeStatsCache.clear();
     }
   });
 }
@@ -1116,27 +1327,38 @@ function setupIpcHandlers() {
       if (err || !stream) return;
       activeStatsStreams.set(id, stream);
 
-      let prevCpu = 0;
-      let prevSystem = 0;
+      let prevCpu: number | null = null;
+      let prevSystem: number | null = null;
+      let prevNetIn: number | null = null;
+      let prevNetOut: number | null = null;
+      let prevBlkIn: number | null = null;
+      let prevBlkOut: number | null = null;
+      let prevTs: number | null = null;
 
       stream.on('data', (chunk: Buffer) => {
         try {
           const stats = JSON.parse(chunk.toString('utf-8'));
+          const now = Date.now();
 
-          // Calculate CPU %
+          // Calculate CPU % (prefer precpu_stats on first sample to avoid initial spike)
           let cpuPercent = 0.0;
-          const cpuDelta = (stats.cpu_stats?.cpu_usage?.total_usage || 0) - prevCpu;
-          const systemDelta = (stats.cpu_stats?.system_cpu_usage || 0) - prevSystem;
+          const curCpu = stats.cpu_stats?.cpu_usage?.total_usage || 0;
+          const curSystem = stats.cpu_stats?.system_cpu_usage || 0;
+          const baseCpu = prevCpu !== null ? prevCpu : (stats.precpu_stats?.cpu_usage?.total_usage || 0);
+          const baseSystem = prevSystem !== null ? prevSystem : (stats.precpu_stats?.system_cpu_usage || 0);
+
+          const cpuDelta = curCpu - baseCpu;
+          const systemDelta = curSystem - baseSystem;
           const onlineCpus = stats.cpu_stats?.online_cpus || stats.cpu_stats?.cpu_usage?.percpu_usage?.length || 1;
 
-          if (systemDelta > 0.0 && cpuDelta > 0.0) {
+          if (baseSystem > 0 && systemDelta > 0.0 && cpuDelta > 0.0) {
             cpuPercent = (cpuDelta / systemDelta) * onlineCpus * 100.0;
           }
-          prevCpu = stats.cpu_stats?.cpu_usage?.total_usage || 0;
-          prevSystem = stats.cpu_stats?.system_cpu_usage || 0;
+          prevCpu = curCpu;
+          prevSystem = curSystem;
 
-          // Memory
-          const memUsage = stats.memory_stats?.usage || 0;
+          // Memory (subtract page cache to match `docker stats`)
+          const memUsage = getDockerMemoryUsage(stats.memory_stats);
           const memLimit = stats.memory_stats?.limit || 1;
           const memPercent = Math.min(100, Math.round((memUsage / memLimit) * 10000) / 100);
 
@@ -1154,9 +1376,30 @@ function setupIpcHandlers() {
           let blkOut = 0;
           const blkio = stats.blkio_stats?.io_service_bytes_recursive || [];
           for (const entry of blkio) {
-            if (entry.op === 'read' || entry.op === 'Read') blkIn += entry.value;
-            if (entry.op === 'write' || entry.op === 'Write') blkOut += entry.value;
+            if (entry.op === 'read' || entry.op === 'Read') blkIn += entry.value || 0;
+            if (entry.op === 'write' || entry.op === 'Write') blkOut += entry.value || 0;
           }
+
+          let netRxRate = 0;
+          let netTxRate = 0;
+          let blockReadRate = 0;
+          let blockWriteRate = 0;
+          if (prevTs !== null && now > prevTs) {
+            const dtSec = (now - prevTs) / 1000;
+            if (dtSec > 0) {
+              if (prevNetIn !== null && netIn >= prevNetIn) netRxRate = Math.round((netIn - prevNetIn) / dtSec);
+              if (prevNetOut !== null && netOut >= prevNetOut) netTxRate = Math.round((netOut - prevNetOut) / dtSec);
+              if (prevBlkIn !== null && blkIn >= prevBlkIn) blockReadRate = Math.round((blkIn - prevBlkIn) / dtSec);
+              if (prevBlkOut !== null && blkOut >= prevBlkOut) blockWriteRate = Math.round((blkOut - prevBlkOut) / dtSec);
+            }
+          }
+          prevNetIn = netIn;
+          prevNetOut = netOut;
+          prevBlkIn = blkIn;
+          prevBlkOut = blkOut;
+          prevTs = now;
+
+          const pids = stats.pids_stats?.current || 0;
 
           const parsed: ContainerStatsData = {
             containerId: id,
@@ -1166,9 +1409,14 @@ function setupIpcHandlers() {
             memoryPercent: memPercent,
             netInput: netIn,
             netOutput: netOut,
+            netRxRate,
+            netTxRate,
             blockInput: blkIn,
             blockOutput: blkOut,
-            timestamp: Date.now(),
+            blockReadRate,
+            blockWriteRate,
+            pids,
+            timestamp: now,
           };
 
           activeStatsCache.set(id, parsed);
@@ -1192,6 +1440,148 @@ function setupIpcHandlers() {
       try { stream.destroy(); } catch {}
       activeStatsStreams.delete(id);
     }
+  });
+
+  // Stats history & System Disk Usage / Prune
+  ipcMain.handle('docker:stats:history', async (_, containerId: string | null, range?: StatsTimeRange): Promise<StatsHistoryPoint[]> => {
+    const cutoff = Date.now() - getRangeCutoffMs(range);
+    let source: StatsHistoryPoint[] = systemHistory;
+    if (containerId) {
+      const shortKey = containerId.substring(0, 12);
+      source = containerHistory.get(shortKey) || containerHistory.get(containerId) || [];
+    }
+    return source.filter((p) => p.timestamp >= cutoff);
+  });
+
+  ipcMain.handle('docker:system:df', async (): Promise<SystemDiskUsage> => {
+    const empty: SystemDiskUsage = {
+      images: { count: 0, active: 0, size: 0, reclaimable: 0 },
+      containers: { count: 0, active: 0, size: 0, reclaimable: 0 },
+      volumes: { count: 0, active: 0, size: 0, reclaimable: 0 },
+      buildCache: { count: 0, active: 0, size: 0, reclaimable: 0 },
+      totalSize: 0,
+      totalReclaimable: 0,
+      timestamp: Date.now(),
+    };
+    if (!docker) return empty;
+    try {
+      const df: any = await docker.df();
+
+      // Images
+      const imagesArr: any[] = Array.isArray(df?.Images) ? df.Images : [];
+      const imagesCount = imagesArr.length;
+      const imagesActive = imagesArr.filter((img) => (img.Containers || 0) > 0).length;
+      const sumImageSize = imagesArr.reduce((acc, img) => acc + Math.max(0, img.Size || 0), 0);
+      const imagesSize = typeof df?.LayersSize === 'number' && df.LayersSize >= 0 ? df.LayersSize : sumImageSize;
+      const imagesReclaimableRaw = imagesArr.reduce((acc, img) => {
+        if ((img.Containers || 0) > 0) return acc;
+        const size = Math.max(0, img.Size || 0);
+        const shared = Math.max(0, img.SharedSize || 0);
+        return acc + Math.max(0, size - shared);
+      }, 0);
+      const imagesReclaimable = Math.min(imagesSize, imagesReclaimableRaw);
+
+      // Containers
+      const containersArr: any[] = Array.isArray(df?.Containers) ? df.Containers : [];
+      const containersCount = containersArr.length;
+      const containersActive = containersArr.filter((c) => c.State === 'running').length;
+      const containersSize = containersArr.reduce((acc, c) => acc + Math.max(0, c.SizeRw || 0), 0);
+      const containersReclaimable = containersArr.reduce(
+        (acc, c) => acc + (c.State !== 'running' ? Math.max(0, c.SizeRw || 0) : 0),
+        0
+      );
+
+      // Volumes
+      const volumesArr: any[] = Array.isArray(df?.Volumes) ? df.Volumes : [];
+      const volumesCount = volumesArr.length;
+      const volumesActive = volumesArr.filter((v) => (v.UsageData?.RefCount || 0) > 0).length;
+      const volumesSize = volumesArr.reduce((acc, v) => acc + Math.max(0, v.UsageData?.Size || 0), 0);
+      const volumesReclaimable = volumesArr.reduce(
+        (acc, v) => acc + ((v.UsageData?.RefCount || 0) <= 0 ? Math.max(0, v.UsageData?.Size || 0) : 0),
+        0
+      );
+
+      // Build Cache
+      const buildArr: any[] = Array.isArray(df?.BuildCache) ? df.BuildCache : [];
+      const buildCount = buildArr.length;
+      const buildActive = buildArr.filter((b) => Boolean(b.InUse)).length;
+      const buildSize = buildArr.reduce((acc, b) => acc + (!b.Shared ? Math.max(0, b.Size || 0) : 0), 0);
+      const buildReclaimable = buildArr.reduce(
+        (acc, b) => acc + (!b.InUse && !b.Shared ? Math.max(0, b.Size || 0) : 0),
+        0
+      );
+
+      return {
+        images: { count: imagesCount, active: imagesActive, size: imagesSize, reclaimable: imagesReclaimable },
+        containers: { count: containersCount, active: containersActive, size: containersSize, reclaimable: containersReclaimable },
+        volumes: { count: volumesCount, active: volumesActive, size: volumesSize, reclaimable: volumesReclaimable },
+        buildCache: { count: buildCount, active: buildActive, size: buildSize, reclaimable: buildReclaimable },
+        totalSize: imagesSize + containersSize + volumesSize + buildSize,
+        totalReclaimable: imagesReclaimable + containersReclaimable + volumesReclaimable + buildReclaimable,
+        timestamp: Date.now(),
+      };
+    } catch (err) {
+      console.error('Error fetching docker.df():', err);
+      return empty;
+    }
+  });
+
+  ipcMain.handle('docker:system:prune', async (_, options: SystemPruneOptions): Promise<SystemPruneResult> => {
+    if (!docker) throw new Error('Docker not initialized');
+    const result: SystemPruneResult = {
+      containersReclaimed: 0,
+      imagesReclaimed: 0,
+      volumesReclaimed: 0,
+      buildCacheReclaimed: 0,
+      networksDeleted: 0,
+      totalReclaimed: 0,
+    };
+
+    if (options.containers) {
+      const res = await docker.pruneContainers();
+      result.containersReclaimed = res?.SpaceReclaimed || 0;
+    }
+    if (options.images) {
+      const res = await docker.pruneImages(
+        options.allUnusedImages ? { filters: { dangling: ['false'] } } : undefined
+      );
+      result.imagesReclaimed = res?.SpaceReclaimed || 0;
+    }
+    if (options.volumes) {
+      const res = await docker.pruneVolumes();
+      result.volumesReclaimed = res?.SpaceReclaimed || 0;
+    }
+    if (options.buildCache) {
+      try {
+        const res = await (docker as any).pruneBuilder();
+        result.buildCacheReclaimed = res?.SpaceReclaimed || 0;
+      } catch {
+        // Fallback to CLI if dockerode method is unavailable
+        await new Promise<void>((resolve, reject) => {
+          const cliArgs = [...getDockerCliConnectionArgs(), 'builder', 'prune', '-f'];
+          execFile('docker', cliArgs, { timeout: 60000 }, (err, stdout) => {
+            if (err) return reject(err);
+            const match = stdout.match(/Total:\s*([0-9.]+\s*[a-zA-Z]+)/i);
+            if (match) {
+              result.buildCacheReclaimed = parseDockerMemoryString(match[1]).usage;
+            }
+            resolve();
+          });
+        });
+      }
+    }
+    if (options.networks) {
+      const res = await docker.pruneNetworks();
+      result.networksDeleted = res?.NetworksDeleted?.length || 0;
+    }
+
+    result.totalReclaimed =
+      result.containersReclaimed +
+      result.imagesReclaimed +
+      result.volumesReclaimed +
+      result.buildCacheReclaimed;
+
+    return result;
   });
 
   // Helpers for detecting working interactive shells in containers
@@ -2015,6 +2405,10 @@ app.on('before-quit', () => {
 app.on('window-all-closed', () => {
   if (isQuitting) {
     cleanupAllStreams();
+  systemHistory.length = 0;
+  containerHistory.clear();
+  prevContainerCounters.clear();
+  activeStatsCache.clear();
     if (process.platform !== 'darwin') {
       app.quit();
     }

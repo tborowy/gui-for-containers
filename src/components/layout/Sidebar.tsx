@@ -1,7 +1,7 @@
 import React from 'react';
-import { Box, Layers, HardDrive, Network, Hammer, Settings } from 'lucide-react';
+import { Box, Layers, HardDrive, Network, Hammer, Settings, Activity } from 'lucide-react';
 
-export type NavView = 'containers' | 'images' | 'volumes' | 'networks' | 'builds';
+export type NavView = 'resources' | 'containers' | 'images' | 'volumes' | 'networks' | 'builds';
 
 interface SidebarProps {
   currentView: NavView;
@@ -19,6 +19,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenSettings,
 }) => {
   const navItems = [
+    {
+      id: 'resources' as NavView,
+      label: 'Resources',
+      icon: Activity,
+    },
     {
       id: 'containers' as NavView,
       label: 'Containers',

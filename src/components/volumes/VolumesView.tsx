@@ -12,12 +12,15 @@ import {
   ArrowDown,
   ArrowUpDown,
 } from 'lucide-react';
-import { VolumeItem } from '../../types/docker';
+import { DiskUsageCategory, VolumeItem } from '../../types/docker';
 import { formatBytes, formatTimeAgo } from '../../utils/format';
+import { ReclaimableBar } from '../resources/ReclaimableBar';
 
 interface VolumesViewProps {
   volumes: VolumeItem[];
   searchQuery: string;
+  diskUsageCategory?: DiskUsageCategory;
+  diskUsageLoading?: boolean;
   onRefresh: () => void;
   onCreateVolume: (name: string, driver?: string) => Promise<void>;
   onRemoveVolume: (name: string) => Promise<void>;
@@ -27,6 +30,8 @@ interface VolumesViewProps {
 export const VolumesView: React.FC<VolumesViewProps> = ({
   volumes,
   searchQuery,
+  diskUsageCategory,
+  diskUsageLoading,
   onRefresh,
   onCreateVolume,
   onRemoveVolume,
@@ -153,6 +158,24 @@ export const VolumesView: React.FC<VolumesViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Reclaimable summary */}
+      <ReclaimableBar
+        label="Volumes Storage"
+        totalBytes={diskUsageCategory?.size ?? totalVolumeSize}
+        reclaimableBytes={diskUsageCategory?.reclaimable ?? 0}
+        unusedCount={
+          diskUsageCategory
+            ? Math.max(0, diskUsageCategory.count - diskUsageCategory.active)
+            : volumes.filter((v) => !v.containers || v.containers.length === 0).length
+        }
+        unusedLabel="unreferenced"
+        accentColor="#f59e0b"
+        loading={Boolean(diskUsageLoading && !diskUsageCategory)}
+        actionLabel="Prune Unused Volumes"
+        confirmMessage="Remove all unused anonymous volumes? Data in them will be permanently lost."
+        onReclaim={onPruneVolumes}
+      />
 
       {/* Volumes Table */}
       <div className="flex-1 overflow-y-auto p-4">

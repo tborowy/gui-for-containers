@@ -55,6 +55,15 @@ export interface ContainerItem {
   cpuPercent?: number;
   memoryUsage?: number;
   memoryLimit?: number;
+  netInput?: number;
+  netOutput?: number;
+  netRxRate?: number;
+  netTxRate?: number;
+  blockInput?: number;
+  blockOutput?: number;
+  blockReadRate?: number;
+  blockWriteRate?: number;
+  pids?: number;
 }
 
 export interface ComposeGroup {
@@ -121,17 +130,99 @@ export interface ContainerStatsData {
   memoryPercent: number;
   netInput: number;
   netOutput: number;
+  netRxRate?: number;
+  netTxRate?: number;
   blockInput: number;
   blockOutput: number;
+  blockReadRate?: number;
+  blockWriteRate?: number;
+  pids?: number;
   timestamp: number;
+}
+
+export interface ContainerStatsSummary {
+  cpuPercent: number;
+  memoryUsage: number;
+  memoryLimit: number;
+  netInput: number;
+  netOutput: number;
+  netRxRate: number;
+  netTxRate: number;
+  blockInput: number;
+  blockOutput: number;
+  blockReadRate: number;
+  blockWriteRate: number;
+  pids: number;
 }
 
 export interface SystemStats {
   totalCpuPercent: number;
   totalMemoryBytes: number;
+  totalNetInput: number;
+  totalNetOutput: number;
+  netRxRate: number;
+  netTxRate: number;
+  totalBlockInput: number;
+  totalBlockOutput: number;
+  blockReadRate: number;
+  blockWriteRate: number;
+  totalPids: number;
   runningContainersCount: number;
   totalContainersCount: number;
   timestamp: number;
+}
+
+export type StatsTimeRange = '1m' | '5m' | '15m' | '1h';
+
+export interface StatsHistoryPoint {
+  timestamp: number;
+  cpuPercent: number;
+  memoryBytes: number;
+  memoryLimit?: number;
+  netRxRate: number;
+  netTxRate: number;
+  blockReadRate: number;
+  blockWriteRate: number;
+  netInput: number;
+  netOutput: number;
+  blockInput: number;
+  blockOutput: number;
+  pids?: number;
+}
+
+export interface DiskUsageCategory {
+  count: number;
+  active: number;
+  size: number;
+  reclaimable: number;
+}
+
+export interface SystemDiskUsage {
+  images: DiskUsageCategory;
+  containers: DiskUsageCategory;
+  volumes: DiskUsageCategory;
+  buildCache: DiskUsageCategory;
+  totalSize: number;
+  totalReclaimable: number;
+  timestamp: number;
+}
+
+export interface SystemPruneOptions {
+  containers?: boolean;
+  images?: boolean;
+  allUnusedImages?: boolean;
+  volumes?: boolean;
+  buildCache?: boolean;
+  networks?: boolean;
+}
+
+export interface SystemPruneResult {
+  containersReclaimed: number;
+  imagesReclaimed: number;
+  volumesReclaimed: number;
+  buildCacheReclaimed: number;
+  networksDeleted: number;
+  totalReclaimed: number;
 }
 
 export interface ImageItem {

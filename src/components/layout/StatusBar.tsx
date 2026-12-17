@@ -8,6 +8,7 @@ interface StatusBarProps {
   socketPath: string;
   isTerminalOpen: boolean;
   onToggleTerminal: () => void;
+  onOpenResources?: () => void;
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
@@ -15,6 +16,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   socketPath,
   isTerminalOpen,
   onToggleTerminal,
+  onOpenResources,
 }) => {
   const cpuPercent = systemStats?.totalCpuPercent ?? 0;
   const memoryBytes = systemStats?.totalMemoryBytes ?? 0;
@@ -25,21 +27,28 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     <footer className="h-7 bg-docker-bg border-t border-docker-border px-3 flex items-center justify-between text-[11px] text-docker-muted select-none shrink-0 z-20">
       {/* Left: Aggregate container resource usage */}
       <div className="flex items-center space-x-4">
-        {/* CPU */}
-        <div className="flex items-center space-x-1.5" title="Aggregate CPU Usage of running containers">
-          <Cpu className="w-3.5 h-3.5 text-docker-blue" />
-          <span>
-            CPU: <span className="text-docker-text font-mono font-medium">{cpuPercent.toFixed(1)}%</span>
-          </span>
-        </div>
+        <button
+          type="button"
+          onClick={onOpenResources}
+          className="flex items-center space-x-4 hover:text-docker-text transition rounded px-1 -mx-1 hover:bg-docker-hover/60"
+          title="Open Resources & Charts view"
+        >
+          {/* CPU */}
+          <div className="flex items-center space-x-1.5">
+            <Cpu className="w-3.5 h-3.5 text-docker-blue" />
+            <span>
+              CPU: <span className="text-docker-text font-mono font-medium">{cpuPercent.toFixed(1)}%</span>
+            </span>
+          </div>
 
-        {/* RAM */}
-        <div className="flex items-center space-x-1.5" title="Aggregate RAM Usage of running containers">
-          <HardDrive className="w-3.5 h-3.5 text-purple-400" />
-          <span>
-            RAM: <span className="text-docker-text font-mono font-medium">{formatBytes(memoryBytes)}</span>
-          </span>
-        </div>
+          {/* RAM */}
+          <div className="flex items-center space-x-1.5">
+            <HardDrive className="w-3.5 h-3.5 text-purple-400" />
+            <span>
+              RAM: <span className="text-docker-text font-mono font-medium">{formatBytes(memoryBytes)}</span>
+            </span>
+          </div>
+        </button>
 
         {/* Containers count */}
         <div className="flex items-center space-x-1.5 border-l border-docker-border pl-4">

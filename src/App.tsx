@@ -7,12 +7,17 @@ import { ImagesView } from './components/images/ImagesView';
 import { VolumesView } from './components/volumes/VolumesView';
 import { NetworksView } from './components/networks/NetworksView';
 import { BuildsView } from './components/builds/BuildsView';
+import { ResourcesView } from './components/resources/ResourcesView';
+import { ContainerDetailsModal } from './components/containers/ContainerDetailsModal';
 import { SettingsModal } from './components/settings/SettingsModal';
 import { SystemTerminalDrawer } from './components/terminal/SystemTerminalDrawer';
 import {
   EngineInfo,
   DockerConnectionConfig,
   SystemStats,
+  SystemDiskUsage,
+  SystemPruneOptions,
+  SystemPruneResult,
   ContainerItem,
   ImageItem,
   VolumeItem,
@@ -21,12 +26,16 @@ import {
   RunImageOptions,
   NewBuildPayload,
 } from './types/docker';
+import { formatBytes } from './utils/format';
 
 export const App: React.FC = () => {
   const [currentView, setCurrentView] = useState<NavView>('containers');
   const [searchQuery, setSearchQuery] = useState('');
   const [engineInfo, setEngineInfo] = useState<EngineInfo | null>(null);
   const [systemStats, setSystemStats] = useState<SystemStats | null>(null);
+  const [diskUsage, setDiskUsage] = useState<SystemDiskUsage | null>(null);
+  const [diskUsageLoading, setDiskUsageLoading] = useState(false);
+  const [statsModalContainer, setStatsModalContainer] = useState<ContainerItem | null>(null);
 
   const [containers, setContainers] = useState<ContainerItem[]>([]);
   const [images, setImages] = useState<ImageItem[]>([]);
@@ -97,6 +106,19 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  // Fetch disk usage (`docker system df`)
+  const refreshDiskUsage = useCallback(async () => {
+    setDiskUsageLoading(true);
+    try {
+      const df = await window.dockerApi.getSystemDiskUsage();
+      setDiskUsage(df);
+    } catch (err) {
+      console.error('Failed to fetch disk usage:', err);
+    } finally {
+      setDiskUsageLoading(false);
+    }
+  }, []);
+
   // Refresh all state
   const refreshAll = useCallback(() => {
     refreshEngineInfo();
@@ -105,6 +127,7 @@ export const App: React.FC = () => {
     refreshVolumes();
     refreshNetworks();
     refreshBuilds();
+    refreshDiskUsage();
   }, [
     refreshEngineInfo,
     refreshContainers,
@@ -112,6 +135,7 @@ export const App: React.FC = () => {
     refreshVolumes,
     refreshNetworks,
     refreshBuilds,
+    refreshDiskUsage,
   ]);
 
   // Initial load & event subscriptions
@@ -142,13 +166,22 @@ export const App: React.FC = () => {
     const cleanupContainerStats = window.dockerApi.onContainersStatsUpdate((statsMap) => {
       setContainers((prev) =>
         prev.map((c) => {
-          const s = statsMap[c.id];
+          const s = statsMap[c.id] || statsMap[c.shortId];
           if (s) {
             return {
               ...c,
               cpuPercent: s.cpuPercent,
               memoryUsage: s.memoryUsage,
               memoryLimit: s.memoryLimit,
+              netInput: s.netInput,
+              netOutput: s.netOutput,
+              netRxRate: s.netRxRate,
+              netTxRate: s.netTxRate,
+              blockInput: s.blockInput,
+              blockOutput: s.blockOutput,
+              blockReadRate: s.blockReadRate,
+              blockWriteRate: s.blockWriteRate,
+              pids: s.pids,
             };
           }
           return c;
@@ -202,6 +235,9 @@ export const App: React.FC = () => {
         break;
     }
     refreshContainers();
+    if (action === 'remove' || action === 'stop') {
+      refreshDiskUsage();
+    }
   };
 
   // Image Actions
@@ -214,12 +250,34 @@ export const App: React.FC = () => {
   const handleRemoveImage = async (id: string) => {
     await window.dockerApi.removeImage(id, true);
     refreshImages();
+    refreshDiskUsage();
   };
 
   const handlePruneImages = async () => {
     const res = await window.dockerApi.pruneImages();
-    alert(`Prune complete! Reclaimed: ${(res.spaceReclaimed / (1024 * 1024)).toFixed(1)} MB`);
+    alert(`Prune complete! Reclaimed: ${formatBytes(res.spaceReclaimed)}`);
     refreshImages();
+    refreshDiskUsage();
+  };
+
+  const handlePruneContainers = async () => {
+    const res = await window.dockerApi.pruneSystem({ containers: true });
+    alert(`Prune complete! Reclaimed: ${formatBytes(res.containersReclaimed)}`);
+    refreshContainers();
+    refreshDiskUsage();
+  };
+
+  const handlePruneBuildCache = async () => {
+    const res = await window.dockerApi.pruneSystem({ buildCache: true });
+    alert(`Build cache cleared! Reclaimed: ${formatBytes(res.buildCacheReclaimed)}`);
+    refreshBuilds();
+    refreshDiskUsage();
+  };
+
+  const handlePruneSystem = async (options: SystemPruneOptions): Promise<SystemPruneResult> => {
+    const res = await window.dockerApi.pruneSystem(options);
+    refreshAll();
+    return res;
   };
 
   const handlePullImage = async (name: string) => {
@@ -236,12 +294,14 @@ export const App: React.FC = () => {
   const handleRemoveVolume = async (name: string) => {
     await window.dockerApi.removeVolume(name, true);
     refreshVolumes();
+    refreshDiskUsage();
   };
 
   const handlePruneVolumes = async () => {
     const res = await window.dockerApi.pruneVolumes();
-    alert(`Prune complete! Reclaimed: ${(res.spaceReclaimed / (1024 * 1024)).toFixed(1)} MB`);
+    alert(`Prune complete! Reclaimed: ${formatBytes(res.spaceReclaimed)}`);
     refreshVolumes();
+    refreshDiskUsage();
   };
 
   // Network Actions
@@ -304,12 +364,33 @@ export const App: React.FC = () => {
 
         {/* Center View Area */}
         <main className="flex-1 h-full overflow-hidden relative">
+          {currentView === 'resources' && (
+            <ResourcesView
+              engineInfo={engineInfo}
+              systemStats={systemStats}
+              containers={containers}
+              diskUsage={diskUsage}
+              diskUsageLoading={diskUsageLoading}
+              onRefreshDiskUsage={refreshDiskUsage}
+              onPruneSystem={handlePruneSystem}
+              onSelectContainer={(c) => setStatsModalContainer(c)}
+            />
+          )}
+
           {currentView === 'containers' && (
             <ContainersView
               containers={containers}
               searchQuery={searchQuery}
-              onRefresh={refreshContainers}
+              systemStats={systemStats}
+              memTotal={engineInfo?.memTotal}
+              diskUsageCategory={diskUsage?.containers}
+              diskUsageLoading={diskUsageLoading}
+              onRefresh={() => {
+                refreshContainers();
+                refreshDiskUsage();
+              }}
               onAction={handleContainerAction}
+              onPruneContainers={handlePruneContainers}
             />
           )}
 
@@ -317,7 +398,12 @@ export const App: React.FC = () => {
             <ImagesView
               images={images}
               searchQuery={searchQuery}
-              onRefresh={refreshImages}
+              diskUsageCategory={diskUsage?.images}
+              diskUsageLoading={diskUsageLoading}
+              onRefresh={() => {
+                refreshImages();
+                refreshDiskUsage();
+              }}
               onRunImage={handleRunImage}
               onRemoveImage={handleRemoveImage}
               onPruneImages={handlePruneImages}
@@ -329,7 +415,12 @@ export const App: React.FC = () => {
             <VolumesView
               volumes={volumes}
               searchQuery={searchQuery}
-              onRefresh={refreshVolumes}
+              diskUsageCategory={diskUsage?.volumes}
+              diskUsageLoading={diskUsageLoading}
+              onRefresh={() => {
+                refreshVolumes();
+                refreshDiskUsage();
+              }}
               onCreateVolume={handleCreateVolume}
               onRemoveVolume={handleRemoveVolume}
               onPruneVolumes={handlePruneVolumes}
@@ -350,8 +441,14 @@ export const App: React.FC = () => {
           {currentView === 'builds' && (
             <BuildsView
               builds={builds}
-              onRefresh={refreshBuilds}
+              diskUsageCategory={diskUsage?.buildCache}
+              diskUsageLoading={diskUsageLoading}
+              onRefresh={() => {
+                refreshBuilds();
+                refreshDiskUsage();
+              }}
               onStartBuild={handleStartBuild}
+              onPruneBuildCache={handlePruneBuildCache}
             />
           )}
         </main>
@@ -369,7 +466,18 @@ export const App: React.FC = () => {
         socketPath={engineInfo?.socketPath || '/var/run/docker.sock'}
         isTerminalOpen={isTerminalOpen}
         onToggleTerminal={() => setIsTerminalOpen(!isTerminalOpen)}
+        onOpenResources={() => setCurrentView('resources')}
       />
+
+      {/* Container Details Modal launched from Resources view */}
+      {statsModalContainer && (
+        <ContainerDetailsModal
+          container={containers.find((c) => c.id === statsModalContainer.id) || statsModalContainer}
+          initialTab="stats"
+          onClose={() => setStatsModalContainer(null)}
+          onAction={handleContainerAction}
+        />
+      )}
 
       {/* Settings Modal */}
       <SettingsModal

@@ -14,19 +14,26 @@ import {
   X,
   FileCode,
 } from 'lucide-react';
-import { BuildItem, NewBuildPayload } from '../../types/docker';
+import { BuildItem, DiskUsageCategory, NewBuildPayload } from '../../types/docker';
 import { formatDuration, formatTimeAgo } from '../../utils/format';
+import { ReclaimableBar } from '../resources/ReclaimableBar';
 
 interface BuildsViewProps {
   builds: BuildItem[];
+  diskUsageCategory?: DiskUsageCategory;
+  diskUsageLoading?: boolean;
   onRefresh: () => void;
   onStartBuild: (payload: NewBuildPayload) => Promise<string>;
+  onPruneBuildCache?: () => Promise<void>;
 }
 
 export const BuildsView: React.FC<BuildsViewProps> = ({
   builds,
+  diskUsageCategory,
+  diskUsageLoading,
   onRefresh,
   onStartBuild,
+  onPruneBuildCache,
 }) => {
   const [showNewBuildModal, setShowNewBuildModal] = useState(false);
   const [expandedBuildId, setExpandedBuildId] = useState<string | null>(null);
@@ -116,6 +123,24 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Build Cache Reclaimable summary */}
+      {onPruneBuildCache && (
+        <ReclaimableBar
+          label="Build Cache"
+          totalBytes={diskUsageCategory?.size ?? 0}
+          reclaimableBytes={diskUsageCategory?.reclaimable ?? 0}
+          unusedCount={
+            diskUsageCategory ? Math.max(0, diskUsageCategory.count - diskUsageCategory.active) : undefined
+          }
+          unusedLabel="cached entries"
+          accentColor="#10b981"
+          loading={Boolean(diskUsageLoading && !diskUsageCategory)}
+          actionLabel="Clear Build Cache"
+          confirmMessage="Prune unused Docker build cache to reclaim disk space?"
+          onReclaim={onPruneBuildCache}
+        />
+      )}
 
       {/* Main Content Area */}
       <div className="flex-1 overflow-y-auto p-5 space-y-6">

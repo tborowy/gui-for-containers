@@ -13,12 +13,15 @@ import {
   ArrowDown,
   ArrowUpDown,
 } from 'lucide-react';
-import { ImageItem, RunImageOptions } from '../../types/docker';
+import { DiskUsageCategory, ImageItem, RunImageOptions } from '../../types/docker';
 import { formatBytes, formatTimeAgo } from '../../utils/format';
+import { ReclaimableBar } from '../resources/ReclaimableBar';
 
 interface ImagesViewProps {
   images: ImageItem[];
   searchQuery: string;
+  diskUsageCategory?: DiskUsageCategory;
+  diskUsageLoading?: boolean;
   onRefresh: () => void;
   onRunImage: (opts: RunImageOptions) => Promise<void>;
   onRemoveImage: (id: string) => Promise<void>;
@@ -29,6 +32,8 @@ interface ImagesViewProps {
 export const ImagesView: React.FC<ImagesViewProps> = ({
   images,
   searchQuery,
+  diskUsageCategory,
+  diskUsageLoading,
   onRefresh,
   onRunImage,
   onRemoveImage,
@@ -180,6 +185,24 @@ export const ImagesView: React.FC<ImagesViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Reclaimable summary */}
+      <ReclaimableBar
+        label="Images Storage"
+        totalBytes={diskUsageCategory?.size ?? totalDiskUsage}
+        reclaimableBytes={diskUsageCategory?.reclaimable ?? 0}
+        unusedCount={
+          diskUsageCategory
+            ? Math.max(0, diskUsageCategory.count - diskUsageCategory.active)
+            : images.filter((i) => (i.containers || 0) === 0).length
+        }
+        unusedLabel="unused"
+        accentColor="#a855f7"
+        loading={Boolean(diskUsageLoading && !diskUsageCategory)}
+        actionLabel="Prune Unused Images"
+        confirmMessage="Remove unused images to reclaim disk space?"
+        onReclaim={onPruneImages}
+      />
 
       {/* Images Table */}
       <div className="flex-1 overflow-y-auto p-4">

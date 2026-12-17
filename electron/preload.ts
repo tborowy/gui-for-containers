@@ -5,7 +5,10 @@ import {
   ContainerItem,
   ContainerInspectData,
   ContainerStatsData,
+  ContainerStatsSummary,
   SystemStats,
+  StatsTimeRange,
+  SystemPruneOptions,
   ImageItem,
   VolumeItem,
   NetworkItem,
@@ -69,6 +72,10 @@ const dockerApi: DockerApi = {
       ipcRenderer.send('docker:container:stats:stop', id);
     };
   },
+  getStatsHistory: (containerId?: string | null, range?: StatsTimeRange) =>
+    ipcRenderer.invoke('docker:stats:history', containerId ?? null, range ?? '15m'),
+  getSystemDiskUsage: () => ipcRenderer.invoke('docker:system:df'),
+  pruneSystem: (options: SystemPruneOptions) => ipcRenderer.invoke('docker:system:prune', options),
 
   listImages: () => ipcRenderer.invoke('docker:images:list'),
   runImage: (options: RunImageOptions) => ipcRenderer.invoke('docker:images:run', options),
@@ -108,7 +115,7 @@ const dockerApi: DockerApi = {
     ipcRenderer.on('docker:system:stats', listener);
     return () => ipcRenderer.removeListener('docker:system:stats', listener);
   },
-  onContainersStatsUpdate: (callback: (statsMap: Record<string, { cpuPercent: number; memoryUsage: number; memoryLimit: number }>) => void) => {
+  onContainersStatsUpdate: (callback: (statsMap: Record<string, ContainerStatsSummary>) => void) => {
     const listener = (_: any, data: any) => callback(data);
     ipcRenderer.on('docker:containers:stats:update', listener);
     return () => ipcRenderer.removeListener('docker:containers:stats:update', listener);

@@ -28,13 +28,17 @@ import {
   ContainerInspectData,
   ContainerStatsData,
   ContainerFileItem,
+  StatsHistoryPoint,
+  StatsTimeRange,
 } from '../../types/docker';
-import { formatBytes } from '../../utils/format';
+import { formatBytes, formatBytesPerSec } from '../../utils/format';
 import { XTermTerminal } from '../terminal/XTermTerminal';
+import { MetricAreaChart } from '../resources/MetricAreaChart';
 import { Terminal } from '@xterm/xterm';
 
 interface ContainerDetailsModalProps {
   container: ContainerItem;
+  initialTab?: TabType;
   onClose: () => void;
   onAction: (action: 'start' | 'stop' | 'restart' | 'remove', id: string) => Promise<void>;
 }
@@ -43,10 +47,11 @@ type TabType = 'logs' | 'inspect' | 'mounts' | 'files' | 'terminal' | 'stats';
 
 export const ContainerDetailsModal: React.FC<ContainerDetailsModalProps> = ({
   container,
+  initialTab = 'logs',
   onClose,
   onAction,
 }) => {
-  const [activeTab, setActiveTab] = useState<TabType>('logs');
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
   const [inspectData, setInspectData] = useState<ContainerInspectData | null>(null);
   const [inspectFilter, setInspectFilter] = useState<'all' | 'env' | 'network' | 'mounts'>('all');
   const [copiedInspect, setCopiedInspect] = useState(false);
@@ -66,8 +71,9 @@ export const ContainerDetailsModal: React.FC<ContainerDetailsModalProps> = ({
   const [execError, setExecError] = useState<string | null>(null);
 
   // Stats state
-  const [statsHistory, setStatsHistory] = useState<ContainerStatsData[]>([]);
-  const latestStats = statsHistory[statsHistory.length - 1];
+  const [statsTimeRange, setStatsTimeRange] = useState<StatsTimeRange>('15m');
+  const [statsHistory, setStatsHistory] = useState<StatsHistoryPoint[]>([]);
+  const [latestLiveStats, setLatestLiveStats] = useState<ContainerStatsData | null>(null);
 
   // Files Browser state
   const [currentDirPath, setCurrentDirPath] = useState<string>('/');
@@ -175,22 +181,58 @@ export const ContainerDetailsModal: React.FC<ContainerDetailsModalProps> = ({
     };
   }, [activeTab, container.id, container.state, selectedShell, terminalKey]);
 
-  // Stats stream when activeTab === 'stats'
+  // Stats history + live stream when activeTab === 'stats'
   useEffect(() => {
     if (activeTab !== 'stats' || container.state !== 'running') return;
 
-    setStatsHistory([]);
+    let isMounted = true;
+    const rangeMs =
+      statsTimeRange === '1m'
+        ? 60_000
+        : statsTimeRange === '5m'
+        ? 300_000
+        : statsTimeRange === '1h'
+        ? 3_600_000
+        : 900_000;
+
+    window.dockerApi
+      .getStatsHistory(container.id, statsTimeRange)
+      .then((points) => {
+        if (isMounted) setStatsHistory(points);
+      })
+      .catch(console.error);
+
     const cleanup = window.dockerApi.streamContainerStats(container.id, (stats) => {
+      if (!isMounted) return;
+      setLatestLiveStats(stats);
+      const point: StatsHistoryPoint = {
+        timestamp: stats.timestamp,
+        cpuPercent: stats.cpuPercent,
+        memoryBytes: stats.memoryUsage,
+        memoryLimit: stats.memoryLimit,
+        netRxRate: stats.netRxRate ?? 0,
+        netTxRate: stats.netTxRate ?? 0,
+        blockReadRate: stats.blockReadRate ?? 0,
+        blockWriteRate: stats.blockWriteRate ?? 0,
+        netInput: stats.netInput,
+        netOutput: stats.netOutput,
+        blockInput: stats.blockInput,
+        blockOutput: stats.blockOutput,
+        pids: stats.pids,
+      };
       setStatsHistory((prev) => {
-        const next = [...prev, stats];
-        return next.slice(-40);
+        const cutoff = stats.timestamp - rangeMs;
+        const next = prev.filter((p) => p.timestamp >= cutoff);
+        next.push(point);
+        return next;
       });
     });
 
     return () => {
+      isMounted = false;
       cleanup();
     };
-  }, [activeTab, container.id, container.state]);
+  }, [activeTab, container.id, container.state, statsTimeRange]);
 
   // Files tab loader
   const loadDirectory = async (dirPath: string) => {
@@ -1040,91 +1082,179 @@ export const ContainerDetailsModal: React.FC<ContainerDetailsModalProps> = ({
 
           {/* TAB: STATS */}
           {activeTab === 'stats' && (
-            <div className="h-full overflow-y-auto p-6 space-y-6">
+            <div className="h-full overflow-y-auto p-6 space-y-5">
               {container.state !== 'running' ? (
                 <div className="flex flex-col items-center justify-center h-64 text-docker-muted space-y-3">
                   <Activity className="w-12 h-12 text-zinc-600" />
                   <p className="text-sm">Container is stopped. Live stats require a running container.</p>
                 </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-4 gap-4">
-                    <div className="bg-docker-card border border-docker-border rounded-lg p-4">
-                      <div className="text-docker-muted text-xs font-medium">CPU Usage</div>
-                      <div className="text-2xl font-bold font-mono text-docker-blue mt-1">
-                        {latestStats ? `${latestStats.cpuPercent.toFixed(1)}%` : '--'}
+              ) : (() => {
+                const lastPt = statsHistory[statsHistory.length - 1];
+                const cpuVal = latestLiveStats?.cpuPercent ?? lastPt?.cpuPercent ?? 0;
+                const memVal = latestLiveStats?.memoryUsage ?? lastPt?.memoryBytes ?? 0;
+                const memLim = latestLiveStats?.memoryLimit ?? lastPt?.memoryLimit ?? 0;
+                const memPct = memLim > 0 ? Math.min(100, (memVal / memLim) * 100) : 0;
+                const netRx = latestLiveStats?.netRxRate ?? lastPt?.netRxRate ?? 0;
+                const netTx = latestLiveStats?.netTxRate ?? lastPt?.netTxRate ?? 0;
+                const netIn = latestLiveStats?.netInput ?? lastPt?.netInput ?? 0;
+                const netOut = latestLiveStats?.netOutput ?? lastPt?.netOutput ?? 0;
+                const blkR = latestLiveStats?.blockReadRate ?? lastPt?.blockReadRate ?? 0;
+                const blkW = latestLiveStats?.blockWriteRate ?? lastPt?.blockWriteRate ?? 0;
+                const blkIn = latestLiveStats?.blockInput ?? lastPt?.blockInput ?? 0;
+                const blkOut = latestLiveStats?.blockOutput ?? lastPt?.blockOutput ?? 0;
+                const pids = latestLiveStats?.pids ?? lastPt?.pids ?? 0;
+                const showSeconds = statsTimeRange === '1m' || statsTimeRange === '5m';
+                const maxCpu = Math.max(
+                  20,
+                  Math.ceil(statsHistory.reduce((m, p) => Math.max(m, p.cpuPercent), 0) * 1.25)
+                );
+
+                return (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <div className="text-xs text-docker-muted">
+                        Live metrics (1s stream) + buffered history · <span className="font-mono text-docker-text">PIDs: {pids}</span>
                       </div>
-                      <div className="text-[11px] text-docker-muted mt-2">
-                        {latestStats ? 'Live streaming from Docker API' : 'Waiting for metrics...'}
+                      <div className="flex items-center bg-docker-surface p-0.5 rounded-md border border-docker-border text-xs">
+                        {(['1m', '5m', '15m', '1h'] as StatsTimeRange[]).map((r) => (
+                          <button
+                            key={r}
+                            onClick={() => setStatsTimeRange(r)}
+                            className={`px-2 py-0.5 rounded font-mono text-[11px] transition ${
+                              statsTimeRange === r
+                                ? 'bg-docker-card text-docker-blue font-semibold shadow-sm'
+                                : 'text-docker-muted hover:text-docker-text'
+                            }`}
+                          >
+                            {r}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
-                    <div className="bg-docker-card border border-docker-border rounded-lg p-4">
-                      <div className="text-docker-muted text-xs font-medium">Memory Usage</div>
-                      <div className="text-2xl font-bold font-mono text-purple-400 mt-1">
-                        {latestStats ? formatBytes(latestStats.memoryUsage) : '--'}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div className="bg-docker-card border border-docker-border rounded-lg p-4">
+                        <div className="text-docker-muted text-xs font-medium">CPU Usage</div>
+                        <div className="text-2xl font-bold font-mono text-docker-blue mt-1">
+                          {statsHistory.length || latestLiveStats ? `${cpuVal.toFixed(1)}%` : '--'}
+                        </div>
+                        <div className="text-[11px] text-docker-muted mt-1.5">
+                          Live streaming from Docker API
+                        </div>
                       </div>
-                      <div className="text-[11px] text-docker-muted mt-2">
-                        Limit: {latestStats ? formatBytes(latestStats.memoryLimit) : '--'} ({latestStats?.memoryPercent.toFixed(1)}%)
+
+                      <div className="bg-docker-card border border-docker-border rounded-lg p-4">
+                        <div className="text-docker-muted text-xs font-medium">Memory Usage</div>
+                        <div className="text-2xl font-bold font-mono text-purple-400 mt-1">
+                          {statsHistory.length || latestLiveStats ? formatBytes(memVal) : '--'}
+                        </div>
+                        <div className="text-[11px] text-docker-muted mt-1.5">
+                          Limit: {memLim > 0 ? `${formatBytes(memLim)} (${memPct.toFixed(1)}%)` : '--'}
+                        </div>
+                      </div>
+
+                      <div className="bg-docker-card border border-docker-border rounded-lg p-4">
+                        <div className="text-docker-muted text-xs font-medium">Network I/O</div>
+                        <div className="text-base font-bold font-mono text-emerald-400 mt-1 truncate">
+                          ↓ {formatBytesPerSec(netRx)}{' '}
+                          <span className="text-sky-400 text-xs">↑ {formatBytesPerSec(netTx)}</span>
+                        </div>
+                        <div className="text-[11px] font-mono text-docker-muted mt-1.5 truncate">
+                          Total: {formatBytes(netIn)} / {formatBytes(netOut)}
+                        </div>
+                      </div>
+
+                      <div className="bg-docker-card border border-docker-border rounded-lg p-4">
+                        <div className="text-docker-muted text-xs font-medium">Disk / Block I/O</div>
+                        <div className="text-base font-bold font-mono text-amber-400 mt-1 truncate">
+                          R {formatBytesPerSec(blkR)}{' '}
+                          <span className="text-rose-400 text-xs">W {formatBytesPerSec(blkW)}</span>
+                        </div>
+                        <div className="text-[11px] font-mono text-docker-muted mt-1.5 truncate">
+                          Total: {formatBytes(blkIn)} / {formatBytes(blkOut)}
+                        </div>
                       </div>
                     </div>
 
-                    <div className="bg-docker-card border border-docker-border rounded-lg p-4">
-                      <div className="text-docker-muted text-xs font-medium">Network I/O</div>
-                      <div className="text-lg font-bold font-mono text-green-400 mt-1 truncate">
-                        RX: {latestStats ? formatBytes(latestStats.netInput) : '--'}
-                      </div>
-                      <div className="text-xs font-mono text-docker-muted mt-1 truncate">
-                        TX: {latestStats ? formatBytes(latestStats.netOutput) : '--'}
-                      </div>
-                    </div>
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <MetricAreaChart
+                        title="CPU Usage (%)"
+                        headerRight={
+                          <span className="text-[11px] font-mono text-docker-blue font-semibold">
+                            {cpuVal.toFixed(1)}%
+                          </span>
+                        }
+                        data={statsHistory}
+                        series={[{ key: 'cpuPercent', label: 'CPU', color: '#0db7ed' }]}
+                        valueFormatter={(v) => `${v.toFixed(1)}%`}
+                        yAxisFormatter={(v) => `${Math.round(v)}%`}
+                        yDomain={[0, maxCpu]}
+                        showSeconds={showSeconds}
+                        height={170}
+                      />
 
-                    <div className="bg-docker-card border border-docker-border rounded-lg p-4">
-                      <div className="text-docker-muted text-xs font-medium">Disk / Block I/O</div>
-                      <div className="text-lg font-bold font-mono text-amber-400 mt-1 truncate">
-                        R: {latestStats ? formatBytes(latestStats.blockInput) : '--'}
-                      </div>
-                      <div className="text-xs font-mono text-docker-muted mt-1 truncate">
-                        W: {latestStats ? formatBytes(latestStats.blockOutput) : '--'}
-                      </div>
-                    </div>
-                  </div>
+                      <MetricAreaChart
+                        title="Memory Usage"
+                        subtitle={memLim > 0 ? `Limit: ${formatBytes(memLim)}` : undefined}
+                        headerRight={
+                          <span className="text-[11px] font-mono text-purple-400 font-semibold">
+                            {formatBytes(memVal)}
+                          </span>
+                        }
+                        data={statsHistory}
+                        series={[{ key: 'memoryBytes', label: 'Memory', color: '#c084fc' }]}
+                        valueFormatter={(v) => formatBytes(v)}
+                        yAxisFormatter={(v) => formatBytes(v, 0)}
+                        referenceLine={
+                          memLim > 0 && memVal > memLim * 0.5
+                            ? { value: memLim, label: 'Limit', color: '#a855f7' }
+                            : undefined
+                        }
+                        showSeconds={showSeconds}
+                        height={170}
+                      />
 
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="bg-docker-card border border-docker-border rounded-lg p-4">
-                      <div className="text-xs font-semibold text-docker-text mb-3 flex items-center justify-between">
-                        <span>CPU History (%)</span>
-                        <span className="text-[11px] font-mono text-docker-blue">
-                          {latestStats ? `${latestStats.cpuPercent.toFixed(1)}%` : ''}
-                        </span>
-                      </div>
-                      <div className="h-40 w-full relative">
-                        <SvgSparkline
-                          data={statsHistory.map((s) => s.cpuPercent)}
-                          maxVal={Math.max(10, ...statsHistory.map((s) => s.cpuPercent))}
-                          color="#0db7ed"
-                        />
-                      </div>
-                    </div>
+                      <MetricAreaChart
+                        title="Network I/O (rate)"
+                        headerRight={
+                          <div className="text-[10px] font-mono space-x-2">
+                            <span className="text-emerald-400">↓ {formatBytesPerSec(netRx)}</span>
+                            <span className="text-sky-400">↑ {formatBytesPerSec(netTx)}</span>
+                          </div>
+                        }
+                        data={statsHistory}
+                        series={[
+                          { key: 'netRxRate', label: 'RX', color: '#10b981' },
+                          { key: 'netTxRate', label: 'TX', color: '#38bdf8' },
+                        ]}
+                        valueFormatter={(v) => formatBytesPerSec(v)}
+                        yAxisFormatter={(v) => formatBytesPerSec(v, 0)}
+                        showSeconds={showSeconds}
+                        height={170}
+                      />
 
-                    <div className="bg-docker-card border border-docker-border rounded-lg p-4">
-                      <div className="text-xs font-semibold text-docker-text mb-3 flex items-center justify-between">
-                        <span>Memory History (MB)</span>
-                        <span className="text-[11px] font-mono text-purple-400">
-                          {latestStats ? formatBytes(latestStats.memoryUsage) : ''}
-                        </span>
-                      </div>
-                      <div className="h-40 w-full relative">
-                        <SvgSparkline
-                          data={statsHistory.map((s) => s.memoryUsage / (1024 * 1024))}
-                          maxVal={Math.max(50, ...statsHistory.map((s) => s.memoryUsage / (1024 * 1024)))}
-                          color="#c084fc"
-                        />
-                      </div>
+                      <MetricAreaChart
+                        title="Disk / Block I/O (rate)"
+                        headerRight={
+                          <div className="text-[10px] font-mono space-x-2">
+                            <span className="text-amber-400">R {formatBytesPerSec(blkR)}</span>
+                            <span className="text-rose-400">W {formatBytesPerSec(blkW)}</span>
+                          </div>
+                        }
+                        data={statsHistory}
+                        series={[
+                          { key: 'blockReadRate', label: 'Read', color: '#f59e0b' },
+                          { key: 'blockWriteRate', label: 'Write', color: '#fb7185' },
+                        ]}
+                        valueFormatter={(v) => formatBytesPerSec(v)}
+                        yAxisFormatter={(v) => formatBytesPerSec(v, 0)}
+                        showSeconds={showSeconds}
+                        height={170}
+                      />
                     </div>
-                  </div>
-                </>
-              )}
+                  </>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -1162,49 +1292,5 @@ export const ContainerDetailsModal: React.FC<ContainerDetailsModalProps> = ({
         </div>
       )}
     </div>
-  );
-};
-
-const SvgSparkline: React.FC<{ data: number[]; maxVal: number; color: string }> = ({
-  data,
-  maxVal,
-  color,
-}) => {
-  if (!data.length) {
-    return (
-      <div className="h-full flex items-center justify-center text-xs text-docker-muted font-mono">
-        Collecting stats...
-      </div>
-    );
-  }
-
-  const width = 500;
-  const height = 150;
-  const effectiveMax = Math.max(1, maxVal);
-
-  const points = data.map((val, idx) => {
-    const x = (idx / Math.max(1, data.length - 1)) * width;
-    const y = height - (Math.min(val, effectiveMax) / effectiveMax) * (height - 20) - 10;
-    return `${x},${y}`;
-  });
-
-  const pathD = `M ${points.join(' L ')}`;
-  const areaD = `${pathD} L ${width},${height} L 0,${height} Z`;
-
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-full overflow-visible">
-      <defs>
-        <linearGradient id={`grad-${color}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.25" />
-          <stop offset="100%" stopColor={color} stopOpacity="0.0" />
-        </linearGradient>
-      </defs>
-      <line x1="0" y1={height * 0.25} x2={width} y2={height * 0.25} stroke="#282e38" strokeDasharray="3 3" />
-      <line x1="0" y1={height * 0.5} x2={width} y2={height * 0.5} stroke="#282e38" strokeDasharray="3 3" />
-      <line x1="0" y1={height * 0.75} x2={width} y2={height * 0.75} stroke="#282e38" strokeDasharray="3 3" />
-
-      <path d={areaD} fill={`url(#grad-${color})`} />
-      <path d={pathD} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
   );
 };

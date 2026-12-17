@@ -12,6 +12,7 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 import { NetworkItem } from '../../types/docker';
+import { ReclaimableBar } from '../resources/ReclaimableBar';
 
 interface NetworksViewProps {
   networks: NetworkItem[];
@@ -133,6 +134,22 @@ export const NetworksView: React.FC<NetworksViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Unused networks summary */}
+      <ReclaimableBar
+        label="Custom Networks"
+        reclaimableBytes={0}
+        unusedCount={
+          networks.filter(
+            (n) => !['bridge', 'host', 'none'].includes(n.name) && (!n.containers || n.containers.length === 0)
+          ).length
+        }
+        unusedLabel="unused"
+        accentColor="#06b6d4"
+        actionLabel="Prune Unused Networks"
+        confirmMessage="Remove all unused custom networks?"
+        onReclaim={onPruneNetworks}
+      />
 
       {/* Networks Table */}
       <div className="flex-1 overflow-y-auto p-4">

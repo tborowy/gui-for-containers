@@ -1,10 +1,24 @@
 export function formatBytes(bytes: number, decimals = 1): string {
-  if (!bytes || bytes === 0) return '0 B';
+  if (!bytes || bytes <= 0) return '0 B';
   const k = 1024;
   const dm = decimals < 0 ? 0 : decimals;
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
+}
+
+export function formatBytesPerSec(bytesPerSec: number, decimals = 1): string {
+  return `${formatBytes(Math.max(0, bytesPerSec), decimals)}/s`;
+}
+
+export function formatChartTime(timestamp: number, showSeconds = true): string {
+  const d = new Date(timestamp);
+  return d.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(showSeconds ? { second: '2-digit' } : {}),
+    hour12: false,
+  });
 }
 
 export function formatTimeAgo(timestampSecondsOrMs: number): string {

@@ -4,7 +4,13 @@ import {
   ContainerItem,
   ContainerInspectData,
   ContainerStatsData,
+  ContainerStatsSummary,
   SystemStats,
+  StatsHistoryPoint,
+  StatsTimeRange,
+  SystemDiskUsage,
+  SystemPruneOptions,
+  SystemPruneResult,
   ImageItem,
   RunImageOptions,
   VolumeItem,
@@ -42,6 +48,9 @@ export interface DockerApi {
   openHostPath: (filePath: string) => Promise<void>;
 
   streamContainerStats: (id: string, callback: (stats: ContainerStatsData) => void) => () => void;
+  getStatsHistory: (containerId?: string | null, range?: StatsTimeRange) => Promise<StatsHistoryPoint[]>;
+  getSystemDiskUsage: () => Promise<SystemDiskUsage>;
+  pruneSystem: (options: SystemPruneOptions) => Promise<SystemPruneResult>;
 
   listImages: () => Promise<ImageItem[]>;
   runImage: (options: RunImageOptions) => Promise<{ containerId: string }>;
@@ -69,7 +78,7 @@ export interface DockerApi {
 
   onDockerEvent: (callback: (event: any) => void) => () => void;
   onSystemStats: (callback: (stats: SystemStats) => void) => () => void;
-  onContainersStatsUpdate: (callback: (statsMap: Record<string, { cpuPercent: number; memoryUsage: number; memoryLimit: number }>) => void) => () => void;
+  onContainersStatsUpdate: (callback: (statsMap: Record<string, ContainerStatsSummary>) => void) => () => void;
   onPullProgress: (callback: (data: { status: string; progress?: string; current?: number; total?: number }) => void) => () => void;
   openExternal: (url: string) => Promise<void>;
 

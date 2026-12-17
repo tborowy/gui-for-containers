@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ChevronRight,
   ChevronDown,
@@ -14,28 +14,69 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
+  BarChart3,
 } from 'lucide-react';
-import { ContainerItem } from '../../types/docker';
+import { ContainerItem, DiskUsageCategory, StatsHistoryPoint, SystemStats } from '../../types/docker';
 import { formatBytes } from '../../utils/format';
 import { ContainerDetailsModal } from './ContainerDetailsModal';
+import { MetricAreaChart } from '../resources/MetricAreaChart';
+import { ReclaimableBar } from '../resources/ReclaimableBar';
 
 interface ContainersViewProps {
   containers: ContainerItem[];
   searchQuery: string;
+  systemStats?: SystemStats | null;
+  memTotal?: number;
+  diskUsageCategory?: DiskUsageCategory;
+  diskUsageLoading?: boolean;
   onRefresh: () => void;
   onAction: (action: 'start' | 'stop' | 'restart' | 'remove', id: string) => Promise<void>;
+  onPruneContainers?: () => Promise<void>;
 }
 
 export const ContainersView: React.FC<ContainersViewProps> = ({
   containers,
   searchQuery,
+  systemStats,
+  memTotal,
+  diskUsageCategory,
+  diskUsageLoading,
   onRefresh,
   onAction,
+  onPruneContainers,
 }) => {
   const [selectedContainer, setSelectedContainer] = useState<ContainerItem | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'stopped'>('all');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [operatingIds, setOperatingIds] = useState<Record<string, boolean>>({});
+  const [showCharts, setShowCharts] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gui-for-containers:containers:showCharts') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [chartHistory, setChartHistory] = useState<StatsHistoryPoint[]>([]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('gui-for-containers:containers:showCharts', String(showCharts));
+    } catch {}
+  }, [showCharts]);
+
+  useEffect(() => {
+    if (!showCharts) return;
+    let active = true;
+    window.dockerApi
+      .getStatsHistory(null, '5m')
+      .then((pts) => {
+        if (active) setChartHistory(pts);
+      })
+      .catch(console.error);
+    return () => {
+      active = false;
+    };
+  }, [showCharts, systemStats?.timestamp]);
 
   type ContainerSortKey = 'name' | 'image' | 'state' | 'created' | 'cpu' | 'memory';
   const [sortKey, setSortKey] = useState<ContainerSortKey>('name');
@@ -181,14 +222,81 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
           </div>
         </div>
 
-        <button
-          onClick={onRefresh}
-          className="p-1.5 rounded-md bg-docker-surface hover:bg-docker-hover border border-docker-border text-docker-muted hover:text-docker-text transition"
-          title="Refresh containers"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center space-x-2">
+          <button
+            type="button"
+            onClick={() => setShowCharts((v) => !v)}
+            className={`px-2.5 py-1 rounded border text-xs flex items-center space-x-1.5 transition ${
+              showCharts
+                ? 'bg-docker-blue/20 text-docker-blue border-docker-blue/40 font-medium'
+                : 'bg-docker-surface hover:bg-docker-hover border-docker-border text-docker-muted hover:text-docker-text'
+            }`}
+            title="Toggle live CPU and Memory charts"
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>{showCharts ? 'Hide charts' : 'Show charts'}</span>
+          </button>
+
+          <button
+            onClick={onRefresh}
+            className="p-1.5 rounded-md bg-docker-surface hover:bg-docker-hover border border-docker-border text-docker-muted hover:text-docker-text transition"
+            title="Refresh containers"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
+
+      {/* Reclaimable summary for stopped containers */}
+      {onPruneContainers && (
+        <ReclaimableBar
+          label="Container Writable Layers"
+          totalBytes={diskUsageCategory?.size ?? 0}
+          reclaimableBytes={diskUsageCategory?.reclaimable ?? 0}
+          unusedCount={containers.filter((c) => c.state !== 'running').length}
+          unusedLabel="stopped"
+          loading={Boolean(diskUsageLoading && !diskUsageCategory)}
+          actionLabel="Remove Stopped"
+          confirmMessage="Remove all stopped containers and reclaim their writable layers?"
+          onReclaim={onPruneContainers}
+        />
+      )}
+
+      {/* Collapsible Charts Strip */}
+      {showCharts && (
+        <div className="bg-docker-bg/60 border-b border-docker-border px-4 py-3 grid grid-cols-1 md:grid-cols-2 gap-3 shrink-0">
+          <MetricAreaChart
+            title="CPU Usage (5m)"
+            compact
+            height={105}
+            headerRight={
+              <span className="text-[11px] font-mono font-semibold text-docker-blue">
+                {(systemStats?.totalCpuPercent ?? 0).toFixed(1)}%
+              </span>
+            }
+            data={chartHistory}
+            series={[{ key: 'cpuPercent', label: 'CPU', color: '#0db7ed' }]}
+            valueFormatter={(v) => `${v.toFixed(1)}%`}
+            yAxisFormatter={(v) => `${Math.round(v)}%`}
+            yDomain={[0, Math.max(20, Math.ceil(chartHistory.reduce((m, p) => Math.max(m, p.cpuPercent), 0) * 1.25))]}
+          />
+          <MetricAreaChart
+            title="Memory Usage (5m)"
+            compact
+            height={105}
+            headerRight={
+              <span className="text-[11px] font-mono font-semibold text-purple-400">
+                {formatBytes(systemStats?.totalMemoryBytes ?? 0)}
+                {memTotal ? ` / ${formatBytes(memTotal, 0)}` : ''}
+              </span>
+            }
+            data={chartHistory}
+            series={[{ key: 'memoryBytes', label: 'Memory', color: '#c084fc' }]}
+            valueFormatter={(v) => formatBytes(v)}
+            yAxisFormatter={(v) => formatBytes(v, 0)}
+          />
+        </div>
+      )}
 
       {/* Main Containers List */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
