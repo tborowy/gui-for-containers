@@ -9,13 +9,11 @@ import {
   X,
   RefreshCw,
   Sparkles,
-  ArrowUp,
-  ArrowDown,
-  ArrowUpDown,
 } from 'lucide-react';
 import { DiskUsageCategory, ImageItem, RunImageOptions } from '../../types/docker';
 import { formatBytes, formatTimeAgo } from '../../utils/format';
 import { ReclaimableBar } from '../resources/ReclaimableBar';
+import { SortableTh, getSortedCellClass } from '../common/SortableHeader';
 
 interface ImagesViewProps {
   images: ImageItem[];
@@ -216,65 +214,45 @@ export const ImagesView: React.FC<ImagesViewProps> = ({
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-docker-border bg-docker-hover/30 text-docker-muted uppercase text-[10px] font-semibold tracking-wider">
-                  <th
-                    onClick={() => handleSort('tag')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Repository / Tag</span>
-                      {sortKey === 'tag' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('id')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Image ID</span>
-                      {sortKey === 'id' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('created')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Created</span>
-                      {sortKey === 'created' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('size')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Size</span>
-                      {sortKey === 'size' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
+                  <SortableTh
+                    label="Repository / Tag"
+                    column="tag"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="Image ID"
+                    column="id"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="Created"
+                    column="created"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="Size"
+                    column="size"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
                   <th className="px-4 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-docker-border/50 text-docker-text font-normal">
                 {filtered.map((img) => (
                   <tr key={img.id} className="hover:bg-docker-hover/40 transition">
-                    <td className="px-4 py-3">
+                    <td className={getSortedCellClass(sortKey === 'tag', 'px-4 py-3')}>
                       <div className="flex flex-col">
                         {[...img.repoTags]
                           .sort((a, b) => a.localeCompare(b))
@@ -289,9 +267,9 @@ export const ImagesView: React.FC<ImagesViewProps> = ({
                           ))}
                       </div>
                     </td>
-                    <td className="px-4 py-3 font-mono text-zinc-400">{img.shortId}</td>
-                    <td className="px-4 py-3 text-docker-muted">{formatTimeAgo(img.created)}</td>
-                    <td className="px-4 py-3 font-mono text-docker-muted">{formatBytes(img.size)}</td>
+                    <td className={getSortedCellClass(sortKey === 'id', 'px-4 py-3 font-mono text-zinc-400')}>{img.shortId}</td>
+                    <td className={getSortedCellClass(sortKey === 'created', 'px-4 py-3 text-docker-muted')}>{formatTimeAgo(img.created)}</td>
+                    <td className={getSortedCellClass(sortKey === 'size', 'px-4 py-3 font-mono text-docker-muted')}>{formatBytes(img.size)}</td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end space-x-1.5">
                         <button

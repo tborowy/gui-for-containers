@@ -8,13 +8,11 @@ import {
   X,
   Folder,
   Box,
-  ArrowUp,
-  ArrowDown,
-  ArrowUpDown,
 } from 'lucide-react';
 import { DiskUsageCategory, VolumeItem } from '../../types/docker';
 import { formatBytes, formatTimeAgo } from '../../utils/format';
 import { ReclaimableBar } from '../resources/ReclaimableBar';
+import { SortableTh, getSortedCellClass } from '../common/SortableHeader';
 
 interface VolumesViewProps {
   volumes: VolumeItem[];
@@ -189,84 +187,54 @@ export const VolumesView: React.FC<VolumesViewProps> = ({
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-docker-border bg-docker-hover/30 text-docker-muted uppercase text-[10px] font-semibold tracking-wider">
-                  <th
-                    onClick={() => handleSort('name')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Name</span>
-                      {sortKey === 'name' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('created')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Created</span>
-                      {sortKey === 'created' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('size')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Size</span>
-                      {sortKey === 'size' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('containers')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>In Use By (Containers)</span>
-                      {sortKey === 'containers' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('driver')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Driver</span>
-                      {sortKey === 'driver' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('mountpoint')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Mountpoint</span>
-                      {sortKey === 'mountpoint' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
+                  <SortableTh
+                    label="Name"
+                    column="name"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="Created"
+                    column="created"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="Size"
+                    column="size"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="In Use By (Containers)"
+                    column="containers"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="Driver"
+                    column="driver"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="Mountpoint"
+                    column="mountpoint"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
                   <th className="px-4 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
@@ -278,7 +246,7 @@ export const VolumesView: React.FC<VolumesViewProps> = ({
                   return (
                     <tr key={vol.name} className="hover:bg-docker-hover/40 transition">
                       {/* Name */}
-                      <td className="px-4 py-3">
+                      <td className={getSortedCellClass(sortKey === 'name', 'px-4 py-3')}>
                         <div className="flex items-center space-x-2">
                           <Folder className="w-4 h-4 text-docker-blue shrink-0" />
                           <span className="font-semibold text-docker-text truncate max-w-xs" title={vol.name}>
@@ -288,12 +256,12 @@ export const VolumesView: React.FC<VolumesViewProps> = ({
                       </td>
 
                       {/* Created */}
-                      <td className="px-4 py-3 text-docker-muted font-mono text-[11px]" title={vol.createdAt || ''}>
+                      <td className={getSortedCellClass(sortKey === 'created', 'px-4 py-3 text-docker-muted font-mono text-[11px]')} title={vol.createdAt || ''}>
                         {createdMs ? formatTimeAgo(createdMs) : '--'}
                       </td>
 
                       {/* Size */}
-                      <td className="px-4 py-3 font-mono font-medium text-docker-text">
+                      <td className={getSortedCellClass(sortKey === 'size', 'px-4 py-3 font-mono font-medium text-docker-text')}>
                         {vol.size !== undefined ? (
                           formatBytes(vol.size)
                         ) : (
@@ -302,7 +270,7 @@ export const VolumesView: React.FC<VolumesViewProps> = ({
                       </td>
 
                       {/* Attached Containers */}
-                      <td className="px-4 py-3">
+                      <td className={getSortedCellClass(sortKey === 'containers', 'px-4 py-3')}>
                         {hasContainers ? (
                           <div className="flex flex-wrap gap-1.5 max-w-sm">
                             {[...vol.containers!]
@@ -327,10 +295,10 @@ export const VolumesView: React.FC<VolumesViewProps> = ({
                       </td>
 
                       {/* Driver */}
-                      <td className="px-4 py-3 font-mono text-docker-muted">{vol.driver}</td>
+                      <td className={getSortedCellClass(sortKey === 'driver', 'px-4 py-3 font-mono text-docker-muted')}>{vol.driver}</td>
 
                       {/* Mountpoint */}
-                      <td className="px-4 py-3 font-mono text-zinc-500 text-[11px] truncate max-w-xs" title={vol.mountpoint}>
+                      <td className={getSortedCellClass(sortKey === 'mountpoint', 'px-4 py-3 font-mono text-zinc-500 text-[11px] truncate max-w-xs')} title={vol.mountpoint}>
                         {vol.mountpoint}
                       </td>
 

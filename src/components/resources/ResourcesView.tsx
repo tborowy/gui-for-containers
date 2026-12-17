@@ -8,7 +8,6 @@ import {
   Pause,
   Play,
   Box,
-  ArrowUpDown,
 } from 'lucide-react';
 import {
   ContainerItem,
@@ -24,6 +23,7 @@ import { formatBytes, formatBytesPerSec } from '../../utils/format';
 import { MetricAreaChart } from './MetricAreaChart';
 import { DiskUsageCard } from './DiskUsageCard';
 import { ReclaimSpaceModal } from './ReclaimSpaceModal';
+import { SortableTh, SortOrder, getSortedCellClass } from '../common/SortableHeader';
 
 interface ResourcesViewProps {
   engineInfo: EngineInfo | null;
@@ -57,8 +57,18 @@ export const ResourcesView: React.FC<ResourcesViewProps> = ({
   const [selectedContainerId, setSelectedContainerId] = useState<string>('all');
   const [isPaused, setIsPaused] = useState(false);
   const [history, setHistory] = useState<StatsHistoryPoint[]>([]);
-  const [sortBy, setSortBy] = useState<'cpu' | 'memory' | 'net' | 'block'>('cpu');
+  const [sortBy, setSortBy] = useState<'name' | 'cpu' | 'memory' | 'net' | 'block' | 'pids'>('cpu');
+  const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [showReclaimModal, setShowReclaimModal] = useState(false);
+
+  const handleSort = (col: 'name' | 'cpu' | 'memory' | 'net' | 'block' | 'pids') => {
+    if (sortBy === col) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(col);
+      setSortOrder(col === 'name' ? 'asc' : 'desc');
+    }
+  };
 
   const runningContainers = useMemo(
     () => containers.filter((c) => c.state === 'running').sort((a, b) => a.name.localeCompare(b.name)),
@@ -152,14 +162,24 @@ export const ResourcesView: React.FC<ResourcesViewProps> = ({
   const topConsumers = useMemo(() => {
     return [...runningContainers]
       .sort((a, b) => {
-        if (sortBy === 'cpu') return (b.cpuPercent || 0) - (a.cpuPercent || 0);
-        if (sortBy === 'memory') return (b.memoryUsage || 0) - (a.memoryUsage || 0);
-        if (sortBy === 'net')
-          return (b.netRxRate || 0) + (b.netTxRate || 0) - ((a.netRxRate || 0) + (a.netTxRate || 0));
-        return (b.blockReadRate || 0) + (b.blockWriteRate || 0) - ((a.blockReadRate || 0) + (a.blockWriteRate || 0));
+        let cmp = 0;
+        if (sortBy === 'name') {
+          cmp = a.name.localeCompare(b.name);
+        } else if (sortBy === 'cpu') {
+          cmp = (a.cpuPercent || 0) - (b.cpuPercent || 0);
+        } else if (sortBy === 'memory') {
+          cmp = (a.memoryUsage || 0) - (b.memoryUsage || 0);
+        } else if (sortBy === 'net') {
+          cmp = (a.netRxRate || 0) + (a.netTxRate || 0) - ((b.netRxRate || 0) + (b.netTxRate || 0));
+        } else if (sortBy === 'block') {
+          cmp = (a.blockReadRate || 0) + (a.blockWriteRate || 0) - ((b.blockReadRate || 0) + (b.blockWriteRate || 0));
+        } else if (sortBy === 'pids') {
+          cmp = (a.pids || 0) - (b.pids || 0);
+        }
+        return sortOrder === 'asc' ? cmp : -cmp;
       })
       .slice(0, 10);
-  }, [runningContainers, sortBy]);
+  }, [runningContainers, sortBy, sortOrder]);
 
   const handleQuickPrune = async (category: 'images' | 'containers' | 'volumes' | 'buildCache') => {
     const res = await onPruneSystem({ [category]: true });
@@ -408,24 +428,9 @@ export const ResourcesView: React.FC<ResourcesViewProps> = ({
                 {runningContainers.length} running
               </span>
             </h3>
-            <div className="flex items-center gap-1 text-[11px]">
-              <span className="text-docker-muted mr-1 flex items-center gap-1">
-                <ArrowUpDown className="w-3 h-3" /> Sort:
-              </span>
-              {(['cpu', 'memory', 'net', 'block'] as const).map((k) => (
-                <button
-                  key={k}
-                  onClick={() => setSortBy(k)}
-                  className={`px-2 py-0.5 rounded capitalize transition ${
-                    sortBy === k
-                      ? 'bg-docker-blue/20 text-docker-blue border border-docker-blue/40'
-                      : 'text-docker-muted hover:text-docker-text border border-transparent'
-                  }`}
-                >
-                  {k === 'net' ? 'Network' : k === 'block' ? 'Disk I/O' : k.toUpperCase()}
-                </button>
-              ))}
-            </div>
+            <span className="text-[10px] text-docker-muted">
+              Click a column header to sort
+            </span>
           </div>
 
           {topConsumers.length === 0 ? (
@@ -434,15 +439,60 @@ export const ResourcesView: React.FC<ResourcesViewProps> = ({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="border-b border-docker-border text-[10px] uppercase tracking-wider text-docker-muted">
-                    <th className="py-1.5 font-semibold">Container</th>
-                    <th className="py-1.5 font-semibold w-40">CPU</th>
-                    <th className="py-1.5 font-semibold w-48">Memory</th>
-                    <th className="py-1.5 font-semibold text-right">Net I/O (rate)</th>
-                    <th className="py-1.5 font-semibold text-right">Disk I/O (rate)</th>
-                    <th className="py-1.5 font-semibold text-right">PIDs</th>
+                  <tr className="border-b border-docker-border bg-docker-hover/30 text-[10px] uppercase tracking-wider font-semibold">
+                    <SortableTh
+                      label="Container"
+                      column="name"
+                      activeColumn={sortBy}
+                      sortOrder={sortOrder}
+                      onSort={handleSort}
+                      className="px-3 py-2"
+                    />
+                    <SortableTh
+                      label="CPU"
+                      column="cpu"
+                      activeColumn={sortBy}
+                      sortOrder={sortOrder}
+                      onSort={handleSort}
+                      className="px-3 py-2 w-40"
+                    />
+                    <SortableTh
+                      label="Memory"
+                      column="memory"
+                      activeColumn={sortBy}
+                      sortOrder={sortOrder}
+                      onSort={handleSort}
+                      className="px-3 py-2 w-48"
+                    />
+                    <SortableTh
+                      label="Net I/O (rate)"
+                      column="net"
+                      activeColumn={sortBy}
+                      sortOrder={sortOrder}
+                      onSort={handleSort}
+                      align="right"
+                      className="px-3 py-2"
+                    />
+                    <SortableTh
+                      label="Disk I/O (rate)"
+                      column="block"
+                      activeColumn={sortBy}
+                      sortOrder={sortOrder}
+                      onSort={handleSort}
+                      align="right"
+                      className="px-3 py-2"
+                    />
+                    <SortableTh
+                      label="PIDs"
+                      column="pids"
+                      activeColumn={sortBy}
+                      sortOrder={sortOrder}
+                      onSort={handleSort}
+                      align="right"
+                      className="px-3 py-2"
+                    />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-docker-border/50">
@@ -458,14 +508,14 @@ export const ResourcesView: React.FC<ResourcesViewProps> = ({
                         onClick={() => onSelectContainer?.(c)}
                         className={`hover:bg-docker-hover/30 transition ${onSelectContainer ? 'cursor-pointer' : ''}`}
                       >
-                        <td className="py-2 pr-3">
+                        <td className={getSortedCellClass(sortBy === 'name', 'px-3 py-2')}>
                           <div className="font-medium text-docker-text truncate max-w-[220px]">{c.name}</div>
                           <div className="text-[10px] text-docker-muted font-mono truncate max-w-[220px]">
                             {c.composeProject ? `${c.composeProject} · ` : ''}
                             {c.image}
                           </div>
                         </td>
-                        <td className="py-2 pr-3">
+                        <td className={getSortedCellClass(sortBy === 'cpu', 'px-3 py-2')}>
                           <div className="flex items-center justify-between font-mono text-[11px] mb-1">
                             <span className="text-docker-blue font-semibold">{cpu.toFixed(1)}%</span>
                           </div>
@@ -473,7 +523,7 @@ export const ResourcesView: React.FC<ResourcesViewProps> = ({
                             <div className="h-full bg-docker-blue" style={{ width: `${cCpuPct}%` }} />
                           </div>
                         </td>
-                        <td className="py-2 pr-3">
+                        <td className={getSortedCellClass(sortBy === 'memory', 'px-3 py-2')}>
                           <div className="flex items-center justify-between font-mono text-[11px] mb-1">
                             <span className="text-purple-400 font-semibold">{formatBytes(mem)}</span>
                             <span className="text-[10px] text-docker-muted">{cMemPct.toFixed(0)}%</span>
@@ -482,15 +532,15 @@ export const ResourcesView: React.FC<ResourcesViewProps> = ({
                             <div className="h-full bg-purple-400" style={{ width: `${cMemPct}%` }} />
                           </div>
                         </td>
-                        <td className="py-2 text-right font-mono text-[11px] text-docker-muted whitespace-nowrap">
+                        <td className={getSortedCellClass(sortBy === 'net', 'px-3 py-2 text-right font-mono text-[11px] text-docker-muted whitespace-nowrap')}>
                           <span className="text-emerald-400">↓{formatBytesPerSec(c.netRxRate || 0)}</span>{' '}
                           <span className="text-sky-400">↑{formatBytesPerSec(c.netTxRate || 0)}</span>
                         </td>
-                        <td className="py-2 text-right font-mono text-[11px] text-docker-muted whitespace-nowrap">
+                        <td className={getSortedCellClass(sortBy === 'block', 'px-3 py-2 text-right font-mono text-[11px] text-docker-muted whitespace-nowrap')}>
                           <span className="text-amber-400">R {formatBytesPerSec(c.blockReadRate || 0)}</span>{' '}
                           <span className="text-rose-400">W {formatBytesPerSec(c.blockWriteRate || 0)}</span>
                         </td>
-                        <td className="py-2 text-right font-mono text-[11px] text-docker-text">
+                        <td className={getSortedCellClass(sortBy === 'pids', 'px-3 py-2 text-right font-mono text-[11px] text-docker-text')}>
                           {c.pids ?? '--'}
                         </td>
                       </tr>

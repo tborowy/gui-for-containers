@@ -7,12 +7,10 @@ import {
   RefreshCw,
   X,
   Box,
-  ArrowUp,
-  ArrowDown,
-  ArrowUpDown,
 } from 'lucide-react';
 import { NetworkItem } from '../../types/docker';
 import { ReclaimableBar } from '../resources/ReclaimableBar';
+import { SortableTh, getSortedCellClass } from '../common/SortableHeader';
 
 interface NetworksViewProps {
   networks: NetworkItem[];
@@ -163,71 +161,46 @@ export const NetworksView: React.FC<NetworksViewProps> = ({
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-docker-border bg-docker-hover/30 text-docker-muted uppercase text-[10px] font-semibold tracking-wider">
-                  <th
-                    onClick={() => handleSort('name')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Name</span>
-                      {sortKey === 'name' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('driver')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Driver</span>
-                      {sortKey === 'driver' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('scope')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Scope</span>
-                      {sortKey === 'scope' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('subnet')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Subnet / Gateway</span>
-                      {sortKey === 'subnet' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('containers')}
-                    className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                  >
-                    <div className="flex items-center space-x-1">
-                      <span>Connected Containers</span>
-                      {sortKey === 'containers' ? (
-                        sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                      ) : (
-                        <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      )}
-                    </div>
-                  </th>
+                  <SortableTh
+                    label="Name"
+                    column="name"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="Driver"
+                    column="driver"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="Scope"
+                    column="scope"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="Subnet / Gateway"
+                    column="subnet"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
+                  <SortableTh
+                    label="Connected Containers"
+                    column="containers"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    className="px-4 py-2.5"
+                  />
                   <th className="px-4 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
@@ -238,7 +211,7 @@ export const NetworksView: React.FC<NetworksViewProps> = ({
 
                   return (
                     <tr key={net.id} className="hover:bg-docker-hover/40 transition">
-                      <td className="px-4 py-3">
+                      <td className={getSortedCellClass(sortKey === 'name', 'px-4 py-3')}>
                         <div className="flex items-center space-x-2">
                           <NetworkIcon className="w-4 h-4 text-docker-blue shrink-0" />
                           <div>
@@ -249,9 +222,9 @@ export const NetworksView: React.FC<NetworksViewProps> = ({
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-mono text-docker-muted">{net.driver}</td>
-                      <td className="px-4 py-3 text-docker-muted capitalize">{net.scope}</td>
-                      <td className="px-4 py-3 font-mono text-zinc-400">
+                      <td className={getSortedCellClass(sortKey === 'driver', 'px-4 py-3 font-mono text-docker-muted')}>{net.driver}</td>
+                      <td className={getSortedCellClass(sortKey === 'scope', 'px-4 py-3 text-docker-muted capitalize')}>{net.scope}</td>
+                      <td className={getSortedCellClass(sortKey === 'subnet', 'px-4 py-3 font-mono text-zinc-400')}>
                         {ipam?.subnet ? (
                           <div className="flex flex-col">
                             <span>{ipam.subnet}</span>
@@ -263,7 +236,7 @@ export const NetworksView: React.FC<NetworksViewProps> = ({
                           <span className="text-zinc-600">-</span>
                         )}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className={getSortedCellClass(sortKey === 'containers', 'px-4 py-3')}>
                         {net.containers.length > 0 ? (
                           <div className="flex flex-wrap gap-1 max-w-xs">
                             {[...net.containers]

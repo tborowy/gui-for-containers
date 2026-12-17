@@ -17,8 +17,6 @@ import {
   Folder,
   File,
   ArrowUp,
-  ArrowDown,
-  ArrowUpDown,
   RefreshCw,
   ExternalLink,
   AlertCircle,
@@ -34,6 +32,7 @@ import {
 import { formatBytes, formatBytesPerSec } from '../../utils/format';
 import { XTermTerminal } from '../terminal/XTermTerminal';
 import { MetricAreaChart } from '../resources/MetricAreaChart';
+import { SortableTh, getSortedCellClass } from '../common/SortableHeader';
 import { Terminal } from '@xterm/xterm';
 
 interface ContainerDetailsModalProps {
@@ -669,78 +668,53 @@ export const ContainerDetailsModal: React.FC<ContainerDetailsModalProps> = ({
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="border-b border-docker-border bg-docker-hover/30 text-docker-muted uppercase text-[10px] font-semibold tracking-wider">
-                        <th
-                          onClick={() => handleMountSort('type')}
-                          className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                        >
-                          <div className="flex items-center space-x-1">
-                            <span>Type</span>
-                            {mountSortKey === 'type' ? (
-                              mountSortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                            ) : (
-                              <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                            )}
-                          </div>
-                        </th>
-                        <th
-                          onClick={() => handleMountSort('source')}
-                          className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                        >
-                          <div className="flex items-center space-x-1">
-                            <span>Host Source</span>
-                            {mountSortKey === 'source' ? (
-                              mountSortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                            ) : (
-                              <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                            )}
-                          </div>
-                        </th>
-                        <th
-                          onClick={() => handleMountSort('destination')}
-                          className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                        >
-                          <div className="flex items-center space-x-1">
-                            <span>Container Destination</span>
-                            {mountSortKey === 'destination' ? (
-                              mountSortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                            ) : (
-                              <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                            )}
-                          </div>
-                        </th>
-                        <th
-                          onClick={() => handleMountSort('rw')}
-                          className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                        >
-                          <div className="flex items-center space-x-1">
-                            <span>Access Mode</span>
-                            {mountSortKey === 'rw' ? (
-                              mountSortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                            ) : (
-                              <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                            )}
-                          </div>
-                        </th>
-                        <th
-                          onClick={() => handleMountSort('driver')}
-                          className="px-4 py-2.5 cursor-pointer hover:text-white select-none transition group"
-                        >
-                          <div className="flex items-center space-x-1">
-                            <span>Driver / Mode</span>
-                            {mountSortKey === 'driver' ? (
-                              mountSortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                            ) : (
-                              <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                            )}
-                          </div>
-                        </th>
+                        <SortableTh
+                          label="Type"
+                          column="type"
+                          activeColumn={mountSortKey}
+                          sortOrder={mountSortOrder}
+                          onSort={handleMountSort}
+                          className="px-4 py-2.5"
+                        />
+                        <SortableTh
+                          label="Host Source"
+                          column="source"
+                          activeColumn={mountSortKey}
+                          sortOrder={mountSortOrder}
+                          onSort={handleMountSort}
+                          className="px-4 py-2.5"
+                        />
+                        <SortableTh
+                          label="Container Destination"
+                          column="destination"
+                          activeColumn={mountSortKey}
+                          sortOrder={mountSortOrder}
+                          onSort={handleMountSort}
+                          className="px-4 py-2.5"
+                        />
+                        <SortableTh
+                          label="Access Mode"
+                          column="rw"
+                          activeColumn={mountSortKey}
+                          sortOrder={mountSortOrder}
+                          onSort={handleMountSort}
+                          className="px-4 py-2.5"
+                        />
+                        <SortableTh
+                          label="Driver / Mode"
+                          column="driver"
+                          activeColumn={mountSortKey}
+                          sortOrder={mountSortOrder}
+                          onSort={handleMountSort}
+                          className="px-4 py-2.5"
+                        />
                         <th className="px-4 py-2.5 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-docker-border/50 text-docker-text">
                       {sortedMounts.map((m, idx) => (
                         <tr key={idx} className="hover:bg-docker-hover/40 transition">
-                          <td className="px-4 py-3">
+                          <td className={getSortedCellClass(mountSortKey === 'type', 'px-4 py-3')}>
                             <span
                               className={`text-[10px] px-2 py-0.5 rounded font-mono uppercase font-semibold ${
                                 m.type === 'bind'
@@ -753,15 +727,15 @@ export const ContainerDetailsModal: React.FC<ContainerDetailsModalProps> = ({
                               {m.type}
                             </span>
                           </td>
-                          <td className="px-4 py-3 font-mono text-zinc-300">
+                          <td className={getSortedCellClass(mountSortKey === 'source', 'px-4 py-3 font-mono text-zinc-300')}>
                             <div className="flex items-center space-x-1.5 max-w-sm truncate" title={m.source}>
                               <span className="truncate">{m.source}</span>
                             </div>
                           </td>
-                          <td className="px-4 py-3 font-mono text-docker-blue">
+                          <td className={getSortedCellClass(mountSortKey === 'destination', 'px-4 py-3 font-mono text-docker-blue')}>
                             <span className="font-semibold">{m.destination}</span>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className={getSortedCellClass(mountSortKey === 'rw', 'px-4 py-3')}>
                             <span
                               className={`text-[10px] px-2 py-0.5 rounded font-semibold ${
                                 m.rw
@@ -772,7 +746,7 @@ export const ContainerDetailsModal: React.FC<ContainerDetailsModalProps> = ({
                               {m.rw ? 'Read / Write' : 'Read-only'}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-docker-muted font-mono">
+                          <td className={getSortedCellClass(mountSortKey === 'driver', 'px-4 py-3 text-docker-muted font-mono')}>
                             {m.driver || m.mode || 'default'}
                           </td>
                           <td className="px-4 py-3 text-right">
@@ -882,71 +856,46 @@ export const ContainerDetailsModal: React.FC<ContainerDetailsModalProps> = ({
                         <table className="w-full text-left text-xs border-collapse">
                           <thead>
                             <tr className="border-b border-docker-border bg-docker-hover/30 text-docker-muted uppercase text-[10px] font-semibold tracking-wider">
-                              <th
-                                onClick={() => handleFileSort('name')}
-                                className="px-4 py-2 cursor-pointer hover:text-white select-none transition group"
-                              >
-                                <div className="flex items-center space-x-1">
-                                  <span>Name</span>
-                                  {fileSortKey === 'name' ? (
-                                    fileSortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                                  ) : (
-                                    <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                  )}
-                                </div>
-                              </th>
-                              <th
-                                onClick={() => handleFileSort('size')}
-                                className="px-4 py-2 cursor-pointer hover:text-white select-none transition group"
-                              >
-                                <div className="flex items-center space-x-1">
-                                  <span>Size</span>
-                                  {fileSortKey === 'size' ? (
-                                    fileSortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                                  ) : (
-                                    <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                  )}
-                                </div>
-                              </th>
-                              <th
-                                onClick={() => handleFileSort('permissions')}
-                                className="px-4 py-2 cursor-pointer hover:text-white select-none transition group"
-                              >
-                                <div className="flex items-center space-x-1">
-                                  <span>Permissions</span>
-                                  {fileSortKey === 'permissions' ? (
-                                    fileSortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                                  ) : (
-                                    <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                  )}
-                                </div>
-                              </th>
-                              <th
-                                onClick={() => handleFileSort('owner')}
-                                className="px-4 py-2 cursor-pointer hover:text-white select-none transition group"
-                              >
-                                <div className="flex items-center space-x-1">
-                                  <span>Owner : Group</span>
-                                  {fileSortKey === 'owner' ? (
-                                    fileSortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                                  ) : (
-                                    <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                  )}
-                                </div>
-                              </th>
-                              <th
-                                onClick={() => handleFileSort('date')}
-                                className="px-4 py-2 cursor-pointer hover:text-white select-none transition group"
-                              >
-                                <div className="flex items-center space-x-1">
-                                  <span>Modified</span>
-                                  {fileSortKey === 'date' ? (
-                                    fileSortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                                  ) : (
-                                    <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                  )}
-                                </div>
-                              </th>
+                              <SortableTh
+                                label="Name"
+                                column="name"
+                                activeColumn={fileSortKey}
+                                sortOrder={fileSortOrder}
+                                onSort={handleFileSort}
+                                className="px-4 py-2"
+                              />
+                              <SortableTh
+                                label="Size"
+                                column="size"
+                                activeColumn={fileSortKey}
+                                sortOrder={fileSortOrder}
+                                onSort={handleFileSort}
+                                className="px-4 py-2"
+                              />
+                              <SortableTh
+                                label="Permissions"
+                                column="permissions"
+                                activeColumn={fileSortKey}
+                                sortOrder={fileSortOrder}
+                                onSort={handleFileSort}
+                                className="px-4 py-2"
+                              />
+                              <SortableTh
+                                label="Owner : Group"
+                                column="owner"
+                                activeColumn={fileSortKey}
+                                sortOrder={fileSortOrder}
+                                onSort={handleFileSort}
+                                className="px-4 py-2"
+                              />
+                              <SortableTh
+                                label="Modified"
+                                column="date"
+                                activeColumn={fileSortKey}
+                                sortOrder={fileSortOrder}
+                                onSort={handleFileSort}
+                                className="px-4 py-2"
+                              />
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-docker-border/50 text-docker-text">
@@ -956,7 +905,7 @@ export const ContainerDetailsModal: React.FC<ContainerDetailsModalProps> = ({
                                 onClick={() => handleFileClick(item)}
                                 className="hover:bg-docker-hover/60 cursor-pointer transition select-none group"
                               >
-                                <td className="px-4 py-2 flex items-center space-x-2.5">
+                                <td className={getSortedCellClass(fileSortKey === 'name', 'px-4 py-2 flex items-center space-x-2.5')}>
                                   {item.isDirectory ? (
                                     <Folder className="w-4 h-4 text-docker-blue shrink-0 fill-docker-blue/20" />
                                   ) : (
@@ -966,16 +915,16 @@ export const ContainerDetailsModal: React.FC<ContainerDetailsModalProps> = ({
                                     {item.name}
                                   </span>
                                 </td>
-                                <td className="px-4 py-2 font-mono text-docker-muted text-[11px]">
+                                <td className={getSortedCellClass(fileSortKey === 'size', 'px-4 py-2 font-mono text-docker-muted text-[11px]')}>
                                   {item.isDirectory ? '-' : formatBytes(item.size)}
                                 </td>
-                                <td className="px-4 py-2 font-mono text-zinc-500 text-[11px]">
+                                <td className={getSortedCellClass(fileSortKey === 'permissions', 'px-4 py-2 font-mono text-zinc-500 text-[11px]')}>
                                   {item.permissions}
                                 </td>
-                                <td className="px-4 py-2 font-mono text-zinc-500 text-[11px]">
+                                <td className={getSortedCellClass(fileSortKey === 'owner', 'px-4 py-2 font-mono text-zinc-500 text-[11px]')}>
                                   {item.owner}:{item.group}
                                 </td>
-                                <td className="px-4 py-2 font-mono text-docker-muted text-[11px]">
+                                <td className={getSortedCellClass(fileSortKey === 'date', 'px-4 py-2 font-mono text-docker-muted text-[11px]')}>
                                   {item.date}
                                 </td>
                               </tr>

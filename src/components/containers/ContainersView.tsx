@@ -11,9 +11,6 @@ import {
   Layers,
   Box,
   RefreshCw,
-  ArrowUp,
-  ArrowDown,
-  ArrowUpDown,
   BarChart3,
 } from 'lucide-react';
 import { ContainerItem, DiskUsageCategory, StatsHistoryPoint, SystemStats } from '../../types/docker';
@@ -21,6 +18,7 @@ import { formatBytes } from '../../utils/format';
 import { ContainerDetailsModal } from './ContainerDetailsModal';
 import { MetricAreaChart } from '../resources/MetricAreaChart';
 import { ReclaimableBar } from '../resources/ReclaimableBar';
+import { SortableHeaderButton } from '../common/SortableHeader';
 
 interface ContainersViewProps {
   containers: ContainerItem[];
@@ -308,88 +306,58 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
         ) : (
           <>
             {/* Table Header Bar for sorting */}
-            <div className="bg-docker-card/60 border border-docker-border/70 rounded-lg px-4 py-2 flex items-center justify-between text-[10px] text-docker-muted uppercase font-semibold tracking-wider">
-              <div className="flex items-center space-x-6 flex-1 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => handleSort('name')}
-                  className="flex items-center space-x-1 hover:text-white select-none transition group"
-                >
-                  <span>Name / Service</span>
-                  {sortKey === 'name' ? (
-                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                  ) : (
-                    <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSort('image')}
-                  className="flex items-center space-x-1 hover:text-white select-none transition group"
-                >
-                  <span>Image</span>
-                  {sortKey === 'image' ? (
-                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                  ) : (
-                    <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSort('state')}
-                  className="flex items-center space-x-1 hover:text-white select-none transition group"
-                >
-                  <span>Status</span>
-                  {sortKey === 'state' ? (
-                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                  ) : (
-                    <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSort('created')}
-                  className="flex items-center space-x-1 hover:text-white select-none transition group"
-                >
-                  <span>Created</span>
-                  {sortKey === 'created' ? (
-                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                  ) : (
-                    <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  )}
-                </button>
+            <div className="bg-docker-card/60 border border-docker-border/70 rounded-lg px-4 py-1.5 flex items-center justify-between text-[10px] text-docker-muted uppercase font-semibold tracking-wider">
+              <div className="flex items-center space-x-2 flex-1 min-w-0">
+                <SortableHeaderButton
+                  label="Name / Service"
+                  column="name"
+                  activeColumn={sortKey}
+                  sortOrder={sortOrder}
+                  onSort={handleSort}
+                />
+                <SortableHeaderButton
+                  label="Image"
+                  column="image"
+                  activeColumn={sortKey}
+                  sortOrder={sortOrder}
+                  onSort={handleSort}
+                />
+                <SortableHeaderButton
+                  label="Status"
+                  column="state"
+                  activeColumn={sortKey}
+                  sortOrder={sortOrder}
+                  onSort={handleSort}
+                />
+                <SortableHeaderButton
+                  label="Created"
+                  column="created"
+                  activeColumn={sortKey}
+                  sortOrder={sortOrder}
+                  onSort={handleSort}
+                />
               </div>
 
               {/* Resource usage & Actions */}
               <div className="flex items-center space-x-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleSort('cpu')}
-                  className="w-20 text-right flex items-center justify-end space-x-1 hover:text-white select-none transition group px-2"
-                >
-                  <span>CPU %</span>
-                  {sortKey === 'cpu' ? (
-                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                  ) : (
-                    <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSort('memory')}
-                  className="w-24 text-right flex items-center justify-end space-x-1 hover:text-white select-none transition group px-2"
-                >
-                  <span>Memory</span>
-                  {sortKey === 'memory' ? (
-                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-docker-blue" /> : <ArrowDown className="w-3 h-3 text-docker-blue" />
-                  ) : (
-                    <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
-                  )}
-                </button>
+                <SortableHeaderButton
+                  label="CPU %"
+                  column="cpu"
+                  activeColumn={sortKey}
+                  sortOrder={sortOrder}
+                  onSort={handleSort}
+                  align="right"
+                  className="w-20"
+                />
+                <SortableHeaderButton
+                  label="Memory"
+                  column="memory"
+                  activeColumn={sortKey}
+                  sortOrder={sortOrder}
+                  onSort={handleSort}
+                  align="right"
+                  className="w-24"
+                />
 
                 <span className="w-36 text-center hidden md:inline">Ports</span>
                 <span className="w-32 text-right">Actions</span>
