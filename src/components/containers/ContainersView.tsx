@@ -13,12 +13,21 @@ import {
   RefreshCw,
   BarChart3,
 } from 'lucide-react';
-import { ContainerItem, DiskUsageCategory, StatsHistoryPoint, SystemStats } from '../../types/docker';
+import { BatchRemoveResult, ContainerItem, DiskUsageCategory, StatsHistoryPoint, SystemStats } from '../../types/docker';
 import { formatBytes } from '../../utils/format';
 import { ContainerDetailsModal } from './ContainerDetailsModal';
 import { MetricAreaChart } from '../resources/MetricAreaChart';
 import { ReclaimableBar } from '../resources/ReclaimableBar';
 import { SortableHeaderButton } from '../common/SortableHeader';
+import { SelectCheckbox } from '../common/SelectCheckbox';
+import {
+  AlertModal,
+  AlertModalState,
+  buildBatchRemoveErrorAlert,
+  ConfirmDeleteModal,
+  DeleteTargetItem,
+  formatIpcError,
+} from '../common/ActionDialogs';
 
 interface ContainersViewProps {
   containers: ContainerItem[];
@@ -29,6 +38,7 @@ interface ContainersViewProps {
   diskUsageLoading?: boolean;
   onRefresh: () => void;
   onAction: (action: 'start' | 'stop' | 'restart' | 'remove', id: string) => Promise<void>;
+  onRemoveContainers: (ids: string[]) => Promise<BatchRemoveResult>;
   onPruneContainers?: () => Promise<void>;
 }
 
@@ -41,12 +51,17 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
   diskUsageLoading,
   onRefresh,
   onAction,
+  onRemoveContainers,
   onPruneContainers,
 }) => {
   const [selectedContainer, setSelectedContainer] = useState<ContainerItem | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'stopped'>('all');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [operatingIds, setOperatingIds] = useState<Record<string, boolean>>({});
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [pendingDeleteItems, setPendingDeleteItems] = useState<DeleteTargetItem[] | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [alertModal, setAlertModal] = useState<AlertModalState | null>(null);
   const [showCharts, setShowCharts] = useState<boolean>(() => {
     try {
       return localStorage.getItem('gui-for-containers:containers:showCharts') === 'true';
@@ -55,6 +70,22 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
     }
   });
   const [chartHistory, setChartHistory] = useState<StatsHistoryPoint[]>([]);
+
+  useEffect(() => {
+    const existingIds = new Set(containers.map((c) => c.id));
+    setSelectedIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (existingIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [containers]);
 
   useEffect(() => {
     try {
@@ -156,13 +187,100 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
     setCollapsedGroups((prev) => ({ ...prev, [projectName]: !prev[projectName] }));
   };
 
+  const allVisibleSelected = filtered.length > 0 && filtered.every((c) => selectedIds.has(c.id));
+  const someVisibleSelected = filtered.some((c) => selectedIds.has(c.id)) && !allVisibleSelected;
+
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const c of filtered) next.delete(c.id);
+      } else {
+        for (const c of filtered) next.add(c.id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectGroup = (groupContainers: ContainerItem[]) => {
+    const allGroupSelected = groupContainers.length > 0 && groupContainers.every((c) => selectedIds.has(c.id));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allGroupSelected) {
+        for (const c of groupContainers) next.delete(c.id);
+      } else {
+        for (const c of groupContainers) next.add(c.id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleOpenBulkDelete = () => {
+    const items: DeleteTargetItem[] = containers
+      .filter((c) => selectedIds.has(c.id))
+      .map((c) => ({
+        id: c.id,
+        label: c.name,
+        sublabel: `${c.shortId} · ${c.state}`,
+      }));
+    if (items.length > 0) {
+      setPendingDeleteItems(items);
+    }
+  };
+
+  const pendingHasRunning = useMemo(() => {
+    if (!pendingDeleteItems) return false;
+    const ids = new Set(pendingDeleteItems.map((i) => i.id));
+    return containers.some((c) => ids.has(c.id) && c.state === 'running');
+  }, [pendingDeleteItems, containers]);
+
+  const handleConfirmBulkDelete = async () => {
+    if (!pendingDeleteItems || pendingDeleteItems.length === 0 || isDeleting) return;
+    const itemsToDelete = pendingDeleteItems;
+    setIsDeleting(true);
+    try {
+      const res = await onRemoveContainers(itemsToDelete.map((i) => i.id));
+      if (res.deleted.length > 0) {
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of res.deleted) next.delete(id);
+          return next;
+        });
+      }
+      setPendingDeleteItems(null);
+      if (res.failed.length > 0) {
+        setAlertModal(buildBatchRemoveErrorAlert('Containers', itemsToDelete, res));
+      }
+    } catch (err) {
+      setPendingDeleteItems(null);
+      setAlertModal({
+        title: 'Failed to Delete Containers',
+        message: formatIpcError(err),
+      });
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   const handleContainerAction = async (e: React.MouseEvent, action: 'start' | 'stop' | 'restart' | 'remove', id: string) => {
     e.stopPropagation();
     setOperatingIds((prev) => ({ ...prev, [id]: true }));
     try {
       await onAction(action, id);
     } catch (err: any) {
-      alert(`Action error: ${err.message}`);
+      setAlertModal({
+        title: 'Container Action Failed',
+        message: formatIpcError(err),
+      });
     } finally {
       setOperatingIds((prev) => ({ ...prev, [id]: false }));
     }
@@ -221,6 +339,33 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
         </div>
 
         <div className="flex items-center space-x-2">
+          {selectedIds.size > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="px-2 py-1 rounded bg-docker-surface hover:bg-docker-hover border border-docker-border text-docker-muted hover:text-docker-text text-xs transition"
+            >
+              Clear
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={selectedIds.size === 0}
+            onClick={handleOpenBulkDelete}
+            className={`px-2.5 py-1 rounded border text-xs flex items-center space-x-1.5 transition ${
+              selectedIds.size > 0
+                ? 'bg-red-500/15 hover:bg-red-500/25 border-red-500/40 text-red-300 font-semibold'
+                : 'bg-docker-surface border-docker-border text-zinc-500 cursor-not-allowed'
+            }`}
+            title={selectedIds.size > 0 ? `Delete ${selectedIds.size} selected container(s)` : 'Select containers to delete'}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>{selectedIds.size > 0 ? `Delete Selected (${selectedIds.size})` : 'Delete Selected'}</span>
+          </button>
+
+          <div className="h-4 w-[1px] bg-docker-border mx-1" />
+
           <button
             type="button"
             onClick={() => setShowCharts((v) => !v)}
@@ -297,70 +442,81 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
       )}
 
       {/* Main Containers List */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+      <div className="flex-1 overflow-y-auto px-4 pb-4 space-y-3 scroll-pt-14">
         {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-64 text-docker-muted space-y-3">
+          <div className="flex flex-col items-center justify-center h-64 text-docker-muted space-y-3 pt-4">
             <Box className="w-12 h-12 text-zinc-600" />
             <p className="text-sm">No containers found matching current criteria.</p>
           </div>
         ) : (
           <>
-            {/* Table Header Bar for sorting */}
-            <div className="bg-docker-card/60 border border-docker-border/70 rounded-lg px-4 py-1.5 flex items-center justify-between text-[10px] text-docker-muted uppercase font-semibold tracking-wider">
-              <div className="flex items-center space-x-2 flex-1 min-w-0">
-                <SortableHeaderButton
-                  label="Name / Service"
-                  column="name"
-                  activeColumn={sortKey}
-                  sortOrder={sortOrder}
-                  onSort={handleSort}
-                />
-                <SortableHeaderButton
-                  label="Image"
-                  column="image"
-                  activeColumn={sortKey}
-                  sortOrder={sortOrder}
-                  onSort={handleSort}
-                />
-                <SortableHeaderButton
-                  label="Status"
-                  column="state"
-                  activeColumn={sortKey}
-                  sortOrder={sortOrder}
-                  onSort={handleSort}
-                />
-                <SortableHeaderButton
-                  label="Created"
-                  column="created"
-                  activeColumn={sortKey}
-                  sortOrder={sortOrder}
-                  onSort={handleSort}
-                />
-              </div>
+            {/* Sticky Table Header Bar for sorting & bulk selection */}
+            <div className="sticky top-0 z-10 pt-4 pb-1 -mx-4 px-4 bg-docker-surface">
+              <div className="bg-[#232933] border border-docker-border rounded-lg px-4 py-1.5 flex items-center justify-between text-[10px] text-docker-muted uppercase font-semibold tracking-wider shadow-sm">
+                <div className="flex items-center space-x-2 flex-1 min-w-0">
+                  <div className="mr-1 flex items-center">
+                    <SelectCheckbox
+                      checked={allVisibleSelected}
+                      indeterminate={someVisibleSelected}
+                      onChange={toggleSelectAllVisible}
+                      ariaLabel="Select all visible containers"
+                      title="Select all visible containers"
+                    />
+                  </div>
+                  <SortableHeaderButton
+                    label="Name / Service"
+                    column="name"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                  />
+                  <SortableHeaderButton
+                    label="Image"
+                    column="image"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                  />
+                  <SortableHeaderButton
+                    label="Status"
+                    column="state"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                  />
+                  <SortableHeaderButton
+                    label="Created"
+                    column="created"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                  />
+                </div>
 
-              {/* Resource usage & Actions */}
-              <div className="flex items-center space-x-2 shrink-0">
-                <SortableHeaderButton
-                  label="CPU %"
-                  column="cpu"
-                  activeColumn={sortKey}
-                  sortOrder={sortOrder}
-                  onSort={handleSort}
-                  align="right"
-                  className="w-20"
-                />
-                <SortableHeaderButton
-                  label="Memory"
-                  column="memory"
-                  activeColumn={sortKey}
-                  sortOrder={sortOrder}
-                  onSort={handleSort}
-                  align="right"
-                  className="w-24"
-                />
+                {/* Resource usage & Actions */}
+                <div className="flex items-center space-x-2 shrink-0">
+                  <SortableHeaderButton
+                    label="CPU %"
+                    column="cpu"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    align="right"
+                    className="w-20"
+                  />
+                  <SortableHeaderButton
+                    label="Memory"
+                    column="memory"
+                    activeColumn={sortKey}
+                    sortOrder={sortOrder}
+                    onSort={handleSort}
+                    align="right"
+                    className="w-24"
+                  />
 
-                <span className="w-36 text-center hidden md:inline">Ports</span>
-                <span className="w-32 text-right">Actions</span>
+                  <span className="w-36 text-center hidden md:inline">Ports</span>
+                  <span className="w-32 text-right">Actions</span>
+                </div>
               </div>
             </div>
 
@@ -372,6 +528,8 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
               const runningCount = groupContainers.filter((c) => c.state === 'running').length;
               const groupCpu = groupContainers.reduce((acc, c) => acc + (c.cpuPercent || 0), 0);
               const groupMem = groupContainers.reduce((acc, c) => acc + (c.memoryUsage || 0), 0);
+              const allGroupSelected = groupContainers.length > 0 && groupContainers.every((c) => selectedIds.has(c.id));
+              const someGroupSelected = groupContainers.some((c) => selectedIds.has(c.id)) && !allGroupSelected;
 
               return (
                 <div
@@ -384,6 +542,14 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
                     className="h-10 bg-docker-hover/40 px-3 flex items-center justify-between cursor-pointer hover:bg-docker-hover/70 transition select-none"
                   >
                     <div className="flex items-center space-x-2.5 min-w-0">
+                      <SelectCheckbox
+                        checked={allGroupSelected}
+                        indeterminate={someGroupSelected}
+                        onChange={() => toggleSelectGroup(groupContainers)}
+                        ariaLabel={`Select all containers in ${projectName}`}
+                        title={`Select all containers in ${projectName}`}
+                        stopPropagation
+                      />
                       <button className="text-docker-muted shrink-0">
                         {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                       </button>
@@ -461,7 +627,9 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
                           key={container.id}
                           container={container}
                           isOperating={!!operatingIds[container.id]}
+                          isSelected={selectedIds.has(container.id)}
                           isNested={true}
+                          onToggleSelect={() => toggleSelectOne(container.id)}
                           onSelect={() => setSelectedContainer(container)}
                           onAction={handleContainerAction}
                           onOpenPort={handleOpenPort}
@@ -492,6 +660,8 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
                       key={container.id}
                       container={container}
                       isOperating={!!operatingIds[container.id]}
+                      isSelected={selectedIds.has(container.id)}
+                      onToggleSelect={() => toggleSelectOne(container.id)}
                       onSelect={() => setSelectedContainer(container)}
                       onAction={handleContainerAction}
                       onOpenPort={handleOpenPort}
@@ -512,6 +682,24 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
           onAction={onAction}
         />
       )}
+
+      <ConfirmDeleteModal
+        isOpen={pendingDeleteItems !== null}
+        title={pendingDeleteItems && pendingDeleteItems.length > 1 ? `Delete ${pendingDeleteItems.length} Containers` : 'Delete Container'}
+        description={
+          pendingDeleteItems && pendingDeleteItems.length > 1
+            ? `Are you sure you want to remove the ${pendingDeleteItems.length} selected Docker containers?`
+            : 'Are you sure you want to remove this Docker container?'
+        }
+        items={pendingDeleteItems || []}
+        warningText={pendingHasRunning ? 'Running containers will be force-stopped and removed.' : undefined}
+        confirmLabel={pendingDeleteItems && pendingDeleteItems.length > 1 ? `Delete ${pendingDeleteItems.length} Containers` : 'Delete Container'}
+        isDeleting={isDeleting}
+        onCancel={() => !isDeleting && setPendingDeleteItems(null)}
+        onConfirm={handleConfirmBulkDelete}
+      />
+
+      <AlertModal alert={alertModal} onClose={() => setAlertModal(null)} />
     </div>
   );
 };
@@ -519,7 +707,9 @@ export const ContainersView: React.FC<ContainersViewProps> = ({
 interface ContainerRowProps {
   container: ContainerItem;
   isOperating: boolean;
+  isSelected: boolean;
   isNested?: boolean;
+  onToggleSelect: () => void;
   onSelect: () => void;
   onAction: (e: React.MouseEvent, action: 'start' | 'stop' | 'restart' | 'remove', id: string) => void;
   onOpenPort: (e: React.MouseEvent, port: number) => void;
@@ -528,7 +718,9 @@ interface ContainerRowProps {
 const ContainerRow: React.FC<ContainerRowProps> = ({
   container,
   isOperating,
+  isSelected,
   isNested,
+  onToggleSelect,
   onSelect,
   onAction,
   onOpenPort,
@@ -538,8 +730,14 @@ const ContainerRow: React.FC<ContainerRowProps> = ({
   return (
     <div
       onClick={onSelect}
-      className={`py-2.5 pr-4 flex items-center justify-between hover:bg-docker-hover/60 cursor-pointer transition select-none group relative ${
-        isNested ? 'pl-10 bg-docker-bg/20' : 'pl-4'
+      className={`py-2.5 pr-4 flex items-center justify-between cursor-pointer transition select-none group relative ${
+        isNested ? 'pl-10' : 'pl-4'
+      } ${
+        isSelected
+          ? 'bg-docker-blue/10 hover:bg-docker-blue/15'
+          : isNested
+          ? 'bg-docker-bg/20 hover:bg-docker-hover/60'
+          : 'hover:bg-docker-hover/60'
       }`}
     >
       {/* Visual branch connector line for nested items */}
@@ -548,8 +746,14 @@ const ContainerRow: React.FC<ContainerRowProps> = ({
           <div className="w-2.5 h-2.5 border-l border-b border-zinc-600 group-hover:border-docker-blue/80 -mt-1.5 rounded-bl-[2px]" />
         </div>
       )}
-      {/* Left: State & Name & Image */}
+      {/* Left: Checkbox & State & Name & Image */}
       <div className="flex items-center space-x-3 min-w-0 flex-1">
+        <SelectCheckbox
+          checked={isSelected}
+          onChange={onToggleSelect}
+          ariaLabel={`Select container ${container.name}`}
+          stopPropagation
+        />
         <span
           className={`w-2.5 h-2.5 rounded-full shrink-0 ${
             isRunning

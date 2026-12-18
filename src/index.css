@@ -45,3 +45,25 @@ html, body, #root {
 .animate-pulse-subtle {
   animation: pulse-subtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
+
+/* Native <dialog> modal styling */
+dialog.app-dialog {
+  background: transparent;
+  padding: 0;
+  border: none;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  color: inherit;
+}
+
+dialog.app-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.app-dialog::backdrop {
+  background: rgb(0 0 0 / 0.7);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

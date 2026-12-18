@@ -336,3 +336,13 @@ export interface NewBuildPayload {
   tag: string;
   noCache?: boolean;
 }
+
+export interface BatchRemoveFailure {
+  id: string;
+  error: string;
+}
+
+export interface BatchRemoveResult {
+  deleted: string[];
+  failed: BatchRemoveFailure[];
+}

@@ -25,6 +25,7 @@ import {
   BuildItem,
   RunImageOptions,
   NewBuildPayload,
+  BatchRemoveResult,
 } from './types/docker';
 import { formatBytes } from './utils/format';
 
@@ -240,6 +241,13 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleRemoveContainers = async (ids: string[]): Promise<BatchRemoveResult> => {
+    const res = await window.dockerApi.removeContainers(ids, true);
+    refreshContainers();
+    refreshDiskUsage();
+    return res;
+  };
+
   // Image Actions
   const handleRunImage = async (options: RunImageOptions) => {
     await window.dockerApi.runImage(options);
@@ -247,10 +255,11 @@ export const App: React.FC = () => {
     setCurrentView('containers');
   };
 
-  const handleRemoveImage = async (id: string) => {
-    await window.dockerApi.removeImage(id, true);
+  const handleRemoveImages = async (ids: string[]): Promise<BatchRemoveResult> => {
+    const res = await window.dockerApi.removeImages(ids, true);
     refreshImages();
     refreshDiskUsage();
+    return res;
   };
 
   const handlePruneImages = async () => {
@@ -291,10 +300,11 @@ export const App: React.FC = () => {
     refreshVolumes();
   };
 
-  const handleRemoveVolume = async (name: string) => {
-    await window.dockerApi.removeVolume(name, true);
+  const handleRemoveVolumes = async (names: string[]): Promise<BatchRemoveResult> => {
+    const res = await window.dockerApi.removeVolumes(names, true);
     refreshVolumes();
     refreshDiskUsage();
+    return res;
   };
 
   const handlePruneVolumes = async () => {
@@ -310,9 +320,10 @@ export const App: React.FC = () => {
     refreshNetworks();
   };
 
-  const handleRemoveNetwork = async (id: string) => {
-    await window.dockerApi.removeNetwork(id);
+  const handleRemoveNetworks = async (ids: string[]): Promise<BatchRemoveResult> => {
+    const res = await window.dockerApi.removeNetworks(ids);
     refreshNetworks();
+    return res;
   };
 
   const handlePruneNetworks = async () => {
@@ -390,6 +401,7 @@ export const App: React.FC = () => {
                 refreshDiskUsage();
               }}
               onAction={handleContainerAction}
+              onRemoveContainers={handleRemoveContainers}
               onPruneContainers={handlePruneContainers}
             />
           )}
@@ -405,7 +417,7 @@ export const App: React.FC = () => {
                 refreshDiskUsage();
               }}
               onRunImage={handleRunImage}
-              onRemoveImage={handleRemoveImage}
+              onRemoveImages={handleRemoveImages}
               onPruneImages={handlePruneImages}
               onPullImage={handlePullImage}
             />
@@ -422,7 +434,7 @@ export const App: React.FC = () => {
                 refreshDiskUsage();
               }}
               onCreateVolume={handleCreateVolume}
-              onRemoveVolume={handleRemoveVolume}
+              onRemoveVolumes={handleRemoveVolumes}
               onPruneVolumes={handlePruneVolumes}
             />
           )}
@@ -433,7 +445,7 @@ export const App: React.FC = () => {
               searchQuery={searchQuery}
               onRefresh={refreshNetworks}
               onCreateNetwork={handleCreateNetwork}
-              onRemoveNetwork={handleRemoveNetwork}
+              onRemoveNetworks={handleRemoveNetworks}
               onPruneNetworks={handlePruneNetworks}
             />
           )}

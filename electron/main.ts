@@ -25,6 +25,8 @@ import {
   RunImageOptions,
   NewBuildPayload,
   ContainerFileItem,
+  BatchRemoveFailure,
+  BatchRemoveResult,
 } from '../src/types/docker';
 
 let mainWindow: BrowserWindow | null = null;
@@ -1072,6 +1074,15 @@ function cleanupAllStreams() {
   }
 }
 
+function formatDockerError(err: any): string {
+  const jsonMsg = err?.json?.message;
+  if (typeof jsonMsg === 'string' && jsonMsg.trim()) {
+    return err?.statusCode ? `(HTTP ${err.statusCode}) ${jsonMsg.trim()}` : jsonMsg.trim();
+  }
+  const rawMsg = typeof err?.message === 'string' ? err.message : String(err ?? 'Unknown Docker error');
+  return rawMsg.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '').trim() || 'Unknown Docker error';
+}
+
 // ----------------- IPC Handlers -----------------
 
 function setupIpcHandlers() {
@@ -1198,6 +1209,24 @@ function setupIpcHandlers() {
     if (!docker) throw new Error('Docker not initialized');
     const container = docker.getContainer(id);
     await container.remove({ force });
+  });
+
+  ipcMain.handle('docker:containers:remove-batch', async (_, ids: string[], force: boolean = true): Promise<BatchRemoveResult> => {
+    if (!docker) throw new Error('Docker not initialized');
+    const uniqueIds = Array.from(new Set(ids));
+    const deleted: string[] = [];
+    const failed: BatchRemoveFailure[] = [];
+
+    for (const id of uniqueIds) {
+      try {
+        await docker.getContainer(id).remove({ force });
+        deleted.push(id);
+      } catch (err: any) {
+        failed.push({ id, error: formatDockerError(err) });
+      }
+    }
+
+    return { deleted, failed };
   });
 
   ipcMain.handle('docker:container:inspect', async (_, id: string): Promise<ContainerInspectData> => {
@@ -1830,6 +1859,46 @@ function setupIpcHandlers() {
     await image.remove({ force });
   });
 
+  ipcMain.handle('docker:images:remove-batch', async (_, ids: string[], force: boolean = true): Promise<BatchRemoveResult> => {
+    if (!docker) throw new Error('Docker not initialized');
+    const uniqueIds = Array.from(new Set(ids));
+    const deleted: string[] = [];
+    const failureMap = new Map<string, string>();
+    let remaining = [...uniqueIds];
+
+    for (let pass = 0; pass < 2 && remaining.length > 0; pass++) {
+      let deletedInPass = 0;
+      const retryCandidates: string[] = [];
+
+      for (const id of remaining) {
+        try {
+          await docker.getImage(id).remove({ force });
+          deleted.push(id);
+          failureMap.delete(id);
+          deletedInPass++;
+        } catch (err: any) {
+          const msg = formatDockerError(err);
+          failureMap.set(id, msg);
+          if (/child|dependent/i.test(msg)) {
+            retryCandidates.push(id);
+          }
+        }
+      }
+
+      if (deletedInPass > 0 && retryCandidates.length > 0) {
+        remaining = retryCandidates;
+      } else {
+        break;
+      }
+    }
+
+    const failed: BatchRemoveFailure[] = uniqueIds
+      .filter((id) => failureMap.has(id))
+      .map((id) => ({ id, error: failureMap.get(id)! }));
+
+    return { deleted, failed };
+  });
+
   ipcMain.handle('docker:images:prune', async () => {
     if (!docker) throw new Error('Docker not initialized');
     const res = await docker.pruneImages();
@@ -1978,6 +2047,24 @@ function setupIpcHandlers() {
     await vol.remove({ force });
   });
 
+  ipcMain.handle('docker:volumes:remove-batch', async (_, names: string[], force: boolean = true): Promise<BatchRemoveResult> => {
+    if (!docker) throw new Error('Docker not initialized');
+    const uniqueNames = Array.from(new Set(names));
+    const deleted: string[] = [];
+    const failed: BatchRemoveFailure[] = [];
+
+    for (const name of uniqueNames) {
+      try {
+        await docker.getVolume(name).remove({ force });
+        deleted.push(name);
+      } catch (err: any) {
+        failed.push({ id: name, error: formatDockerError(err) });
+      }
+    }
+
+    return { deleted, failed };
+  });
+
   ipcMain.handle('docker:volumes:prune', async () => {
     if (!docker) throw new Error('Docker not initialized');
     const res = await docker.pruneVolumes();
@@ -2044,6 +2131,24 @@ function setupIpcHandlers() {
     if (!docker) throw new Error('Docker not initialized');
     const net = docker.getNetwork(id);
     await net.remove();
+  });
+
+  ipcMain.handle('docker:networks:remove-batch', async (_, ids: string[]): Promise<BatchRemoveResult> => {
+    if (!docker) throw new Error('Docker not initialized');
+    const uniqueIds = Array.from(new Set(ids));
+    const deleted: string[] = [];
+    const failed: BatchRemoveFailure[] = [];
+
+    for (const id of uniqueIds) {
+      try {
+        await docker.getNetwork(id).remove();
+        deleted.push(id);
+      } catch (err: any) {
+        failed.push({ id, error: formatDockerError(err) });
+      }
+    }
+
+    return { deleted, failed };
   });
 
   ipcMain.handle('docker:networks:prune', async () => {

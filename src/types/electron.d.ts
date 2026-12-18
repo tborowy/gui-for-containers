@@ -18,6 +18,7 @@ import {
   BuildItem,
   NewBuildPayload,
   ContainerFileItem,
+  BatchRemoveResult,
 } from './docker';
 
 export interface DockerApi {
@@ -33,6 +34,7 @@ export interface DockerApi {
   stopContainer: (id: string) => Promise<void>;
   restartContainer: (id: string) => Promise<void>;
   removeContainer: (id: string, force?: boolean) => Promise<void>;
+  removeContainers: (ids: string[], force?: boolean) => Promise<BatchRemoveResult>;
   inspectContainer: (id: string) => Promise<ContainerInspectData>;
   getContainerLogs: (id: string, tail?: number) => Promise<string>;
   streamContainerLogs: (id: string, onData: (chunk: string) => void) => () => void;
@@ -56,17 +58,20 @@ export interface DockerApi {
   runImage: (options: RunImageOptions) => Promise<{ containerId: string }>;
   pullImage: (imageName: string) => Promise<void>;
   removeImage: (id: string, force?: boolean) => Promise<void>;
+  removeImages: (ids: string[], force?: boolean) => Promise<BatchRemoveResult>;
   pruneImages: () => Promise<{ spaceReclaimed: number }>;
   inspectImage: (id: string) => Promise<any>;
 
   listVolumes: () => Promise<VolumeItem[]>;
   createVolume: (name: string, driver?: string) => Promise<VolumeItem>;
   removeVolume: (name: string, force?: boolean) => Promise<void>;
+  removeVolumes: (names: string[], force?: boolean) => Promise<BatchRemoveResult>;
   pruneVolumes: () => Promise<{ spaceReclaimed: number }>;
 
   listNetworks: () => Promise<NetworkItem[]>;
   createNetwork: (name: string, driver?: string) => Promise<NetworkItem>;
   removeNetwork: (id: string) => Promise<void>;
+  removeNetworks: (ids: string[]) => Promise<BatchRemoveResult>;
   pruneNetworks: () => Promise<{ deleted: string[] }>;
 
   getBuilds: () => Promise<BuildItem[]>;

@@ -31,6 +31,7 @@ const dockerApi: DockerApi = {
   stopContainer: (id: string) => ipcRenderer.invoke('docker:container:stop', id),
   restartContainer: (id: string) => ipcRenderer.invoke('docker:container:restart', id),
   removeContainer: (id: string, force: boolean = true) => ipcRenderer.invoke('docker:container:remove', id, force),
+  removeContainers: (ids: string[], force: boolean = true) => ipcRenderer.invoke('docker:containers:remove-batch', ids, force),
   inspectContainer: (id: string) => ipcRenderer.invoke('docker:container:inspect', id),
   getContainerLogs: (id: string, tail?: number) => ipcRenderer.invoke('docker:container:logs', id, tail),
 
@@ -81,17 +82,20 @@ const dockerApi: DockerApi = {
   runImage: (options: RunImageOptions) => ipcRenderer.invoke('docker:images:run', options),
   pullImage: (imageName: string) => ipcRenderer.invoke('docker:images:pull', imageName),
   removeImage: (id: string, force: boolean = true) => ipcRenderer.invoke('docker:images:remove', id, force),
+  removeImages: (ids: string[], force: boolean = true) => ipcRenderer.invoke('docker:images:remove-batch', ids, force),
   pruneImages: () => ipcRenderer.invoke('docker:images:prune'),
   inspectImage: (id: string) => ipcRenderer.invoke('docker:images:inspect', id),
 
   listVolumes: () => ipcRenderer.invoke('docker:volumes:list'),
   createVolume: (name: string, driver?: string) => ipcRenderer.invoke('docker:volumes:create', name, driver),
   removeVolume: (name: string, force: boolean = true) => ipcRenderer.invoke('docker:volumes:remove', name, force),
+  removeVolumes: (names: string[], force: boolean = true) => ipcRenderer.invoke('docker:volumes:remove-batch', names, force),
   pruneVolumes: () => ipcRenderer.invoke('docker:volumes:prune'),
 
   listNetworks: () => ipcRenderer.invoke('docker:networks:list'),
   createNetwork: (name: string, driver?: string) => ipcRenderer.invoke('docker:networks:create', name, driver),
   removeNetwork: (id: string) => ipcRenderer.invoke('docker:networks:remove', id),
+  removeNetworks: (ids: string[]) => ipcRenderer.invoke('docker:networks:remove-batch', ids),
   pruneNetworks: () => ipcRenderer.invoke('docker:networks:prune'),
 
   getBuilds: () => ipcRenderer.invoke('docker:builds:list'),
