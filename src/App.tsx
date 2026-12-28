@@ -195,12 +195,21 @@ export const App: React.FC = () => {
       setBuilds((prev) => {
         const index = prev.findIndex((b) => b.id === updatedBuild.id);
         if (index >= 0) {
+          const existing = prev[index];
+          const merged: BuildItem = {
+            ...existing,
+            ...updatedBuild,
+            steps: updatedBuild.steps ?? existing.steps,
+            logs:
+              updatedBuild.logs && updatedBuild.logs.length > 0
+                ? updatedBuild.logs
+                : existing.logs,
+          };
           const next = [...prev];
-          next[index] = updatedBuild;
+          next[index] = merged;
           return next;
-        } else {
-          return [updatedBuild, ...prev];
         }
+        return [updatedBuild, ...prev].sort((a, b) => b.startTime - a.startTime);
       });
     });
 
@@ -460,6 +469,10 @@ export const App: React.FC = () => {
                 refreshDiskUsage();
               }}
               onStartBuild={handleStartBuild}
+              onCancelBuild={async (id) => {
+                await window.dockerApi.cancelBuild(id);
+                refreshBuilds();
+              }}
               onPruneBuildCache={handlePruneBuildCache}
             />
           )}

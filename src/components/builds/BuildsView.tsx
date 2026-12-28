@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Hammer,
   Plus,
@@ -8,15 +8,19 @@ import {
   Clock,
   ChevronDown,
   ChevronRight,
-  Copy,
-  Check,
   RefreshCw,
   X,
   FileCode,
+  Square,
+  History,
+  ArrowRight,
 } from 'lucide-react';
-import { BuildItem, DiskUsageCategory, NewBuildPayload } from '../../types/docker';
+import { BuildItem, BuildDetails, DiskUsageCategory, NewBuildPayload } from '../../types/docker';
 import { formatDuration, formatTimeAgo } from '../../utils/format';
 import { ReclaimableBar } from '../resources/ReclaimableBar';
+import { BuildStepsViewer } from './BuildStepsViewer';
+
+type BuildsTab = 'active' | 'history';
 
 interface BuildsViewProps {
   builds: BuildItem[];
@@ -24,6 +28,7 @@ interface BuildsViewProps {
   diskUsageLoading?: boolean;
   onRefresh: () => void;
   onStartBuild: (payload: NewBuildPayload) => Promise<string>;
+  onCancelBuild?: (buildId: string) => Promise<void>;
   onPruneBuildCache?: () => Promise<void>;
 }
 
@@ -33,16 +38,39 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
   diskUsageLoading,
   onRefresh,
   onStartBuild,
+  onCancelBuild,
   onPruneBuildCache,
 }) => {
+  const [activeTab, setActiveTab] = useState<BuildsTab>(() =>
+    builds.some((b) => b.status === 'building') ? 'active' : 'history'
+  );
   const [showNewBuildModal, setShowNewBuildModal] = useState(false);
   const [expandedBuildId, setExpandedBuildId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [fetchedLogs, setFetchedLogs] = useState<Record<string, string[]>>({});
+  const [fetchedDetails, setFetchedDetails] = useState<Record<string, BuildDetails>>({});
   const [loadingLogsId, setLoadingLogsId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const activeBuilds = builds.filter((b) => b.status === 'building');
   const completedBuilds = builds.filter((b) => b.status !== 'building');
+  const isSingleActiveFullHeight = activeTab === 'active' && activeBuilds.length === 1;
+  const prevActiveCountRef = useRef(activeBuilds.length);
+
+  // Auto-switch to Active tab when a new build starts
+  useEffect(() => {
+    if (prevActiveCountRef.current === 0 && activeBuilds.length > 0) {
+      setActiveTab('active');
+    }
+    prevActiveCountRef.current = activeBuilds.length;
+  }, [activeBuilds.length]);
+
+  // Tick every second while any build is active for live elapsed time & step durations
+  useEffect(() => {
+    if (activeBuilds.length === 0) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [activeBuilds.length]);
 
   // Auto-expand first active build if any
   useEffect(() => {
@@ -51,30 +79,39 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
     }
   }, [activeBuilds.length]);
 
-  const getLogsForBuild = (build: BuildItem): string[] => {
-    if (build.logs && build.logs.length > 0) return build.logs;
-    return fetchedLogs[build.id] || [];
+  const getDetailsForBuild = (build: BuildItem): BuildDetails => {
+    const cached = fetchedDetails[build.id];
+    const hasOwnSteps = Boolean(build.steps && build.steps.length > 0);
+    const hasOwnLogs = Boolean(build.logs && build.logs.length > 0);
+    return {
+      steps: hasOwnSteps ? build.steps! : cached?.steps || [],
+      logs: hasOwnLogs ? build.logs : cached?.logs || [],
+    };
   };
 
   const handleToggleExpand = async (build: BuildItem) => {
     const nextId = expandedBuildId === build.id ? null : build.id;
     setExpandedBuildId(nextId);
 
+    const hasOwnSteps = Boolean(build.steps && build.steps.length > 0);
     if (
       nextId &&
       build.source === 'buildx' &&
       build.buildxRef &&
-      build.logs.length === 0 &&
-      !fetchedLogs[build.id]
+      !hasOwnSteps &&
+      !fetchedDetails[build.id]
     ) {
       setLoadingLogsId(build.id);
       try {
-        const lines = await window.dockerApi.getBuildLogs(build.buildxRef, build.builderName);
-        setFetchedLogs((prev) => ({ ...prev, [build.id]: lines }));
+        const details = await window.dockerApi.getBuildDetails(build.buildxRef, build.builderName);
+        setFetchedDetails((prev) => ({ ...prev, [build.id]: details }));
       } catch (err: any) {
-        setFetchedLogs((prev) => ({
+        setFetchedDetails((prev) => ({
           ...prev,
-          [build.id]: [`Failed to load build logs: ${err?.message || 'Unknown error'}`],
+          [build.id]: {
+            steps: [],
+            logs: [`Failed to load build logs: ${err?.message || 'Unknown error'}`],
+          },
         }));
       } finally {
         setLoadingLogsId((curr) => (curr === build.id ? null : curr));
@@ -83,7 +120,7 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
   };
 
   const handleCopyLogs = (build: BuildItem) => {
-    const logs = getLogsForBuild(build);
+    const { logs } = getDetailsForBuild(build);
     navigator.clipboard.writeText(logs.join('\n'));
     setCopiedId(build.id);
     setTimeout(() => setCopiedId(null), 2000);
@@ -142,22 +179,127 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
         />
       )}
 
-      {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-6">
-        {/* Section 1: Active Builds */}
-        <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-docker-muted mb-3 flex items-center space-x-2">
-            <span className="w-2 h-2 rounded-full bg-docker-blue animate-ping" />
-            <span>Active Builds & Step Execution ({activeBuilds.length})</span>
-          </div>
-
-          {activeBuilds.length === 0 ? (
-            <div className="bg-docker-card border border-docker-border rounded-lg p-6 text-center text-xs text-docker-muted">
-              No builds currently in progress. Start a new build or run `docker build` on host to see real-time steps here.
-            </div>
+      {/* Tabs Bar */}
+      <div className="h-10 bg-docker-bg border-b border-docker-border px-5 flex items-center space-x-6 text-xs shrink-0">
+        <button
+          onClick={() => setActiveTab('active')}
+          className={`h-full flex items-center space-x-2 border-b-2 transition ${
+            activeTab === 'active'
+              ? 'border-docker-blue text-docker-blue font-semibold'
+              : 'border-transparent text-docker-muted hover:text-docker-text'
+          }`}
+        >
+          {activeBuilds.length > 0 ? (
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-docker-blue opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-docker-blue" />
+            </span>
           ) : (
-            <div className="space-y-3">
-              {activeBuilds.map((build) => {
+            <Hammer className="w-3.5 h-3.5" />
+          )}
+          <span>Active Builds</span>
+          <span
+            className={`text-[10px] px-1.5 py-0.2 rounded-full font-semibold ${
+              activeBuilds.length > 0
+                ? 'bg-docker-blue/20 text-docker-blue border border-docker-blue/40'
+                : 'bg-docker-hover text-docker-muted'
+            }`}
+          >
+            {activeBuilds.length}
+          </span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('history')}
+          className={`h-full flex items-center space-x-2 border-b-2 transition ${
+            activeTab === 'history'
+              ? 'border-docker-blue text-docker-blue font-semibold'
+              : 'border-transparent text-docker-muted hover:text-docker-text'
+          }`}
+        >
+          <History className="w-3.5 h-3.5" />
+          <span>Build History</span>
+          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-docker-hover text-docker-muted font-semibold">
+            {completedBuilds.length}
+          </span>
+        </button>
+      </div>
+
+      {/* Main Content Area */}
+      <div
+        className={
+          isSingleActiveFullHeight
+            ? 'flex-1 min-h-0 p-4 flex flex-col overflow-hidden'
+            : 'flex-1 overflow-y-auto p-5'
+        }
+      >
+        {activeTab === 'active' && (
+          <>
+            {activeBuilds.length === 0 ? (
+              <div className="bg-docker-card border border-docker-border rounded-lg p-10 text-center space-y-4">
+                <div className="w-10 h-10 rounded-full bg-docker-surface border border-docker-border flex items-center justify-center mx-auto text-docker-muted">
+                  <Hammer className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-docker-text">No active builds</div>
+                  <div className="text-xs text-docker-muted">
+                    Start a new build or run <span className="font-mono text-zinc-300">docker build</span> in your terminal to watch live steps and logs here.
+                  </div>
+                </div>
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  <button
+                    onClick={() => setShowNewBuildModal(true)}
+                    className="px-3 py-1.5 rounded bg-docker-blue hover:bg-docker-blue/90 text-black font-semibold text-xs flex items-center space-x-1.5 transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New Build</span>
+                  </button>
+                  {completedBuilds.length > 0 && (
+                    <button
+                      onClick={() => {
+                        const latest = completedBuilds[0];
+                        setActiveTab('history');
+                        if (latest && expandedBuildId !== latest.id) {
+                          handleToggleExpand(latest);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded bg-docker-surface hover:bg-docker-hover border border-docker-border text-docker-text text-xs flex items-center space-x-1.5 transition"
+                    >
+                      <History className="w-3.5 h-3.5 text-docker-muted" />
+                      <span>View Build History</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-docker-muted" />
+                    </button>
+                  )}
+                </div>
+                {completedBuilds.length > 0 && (
+                  <div className="pt-2 text-[11px] text-docker-muted font-mono">
+                    Latest finished:{' '}
+                    <button
+                      onClick={() => {
+                        const latest = completedBuilds[0];
+                        setActiveTab('history');
+                        if (latest && expandedBuildId !== latest.id) {
+                          handleToggleExpand(latest);
+                        }
+                      }}
+                      className="text-docker-text hover:text-docker-blue underline decoration-dotted transition"
+                    >
+                      {completedBuilds[0].tag}
+                    </button>{' '}
+                    <span
+                      className={
+                        completedBuilds[0].status === 'success' ? 'text-green-400' : 'text-red-400'
+                      }
+                    >
+                      ({completedBuilds[0].status})
+                    </span>{' '}
+                    · {formatTimeAgo(completedBuilds[0].startTime)}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className={isSingleActiveFullHeight ? 'flex-1 min-h-0 flex flex-col' : 'space-y-4'}>
+                {activeBuilds.map((build) => {
                 const stepPercent =
                   build.stepTotal && build.stepCurrent
                     ? Math.round((build.stepCurrent / build.stepTotal) * 100)
@@ -166,17 +308,29 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
                 return (
                   <div
                     key={build.id}
-                    className="bg-docker-card border border-docker-blue/40 rounded-lg overflow-hidden shadow-lg"
+                    className={`bg-docker-card border border-docker-blue/40 rounded-lg overflow-hidden shadow-lg ${
+                      isSingleActiveFullHeight ? 'flex-1 min-h-0 flex flex-col' : ''
+                    }`}
                   >
                     {/* Header */}
-                    <div className="p-4 bg-docker-hover/40 flex items-center justify-between border-b border-docker-border">
+                    <div className="p-4 bg-docker-hover/40 flex items-center justify-between border-b border-docker-border shrink-0">
                       <div className="flex items-center space-x-3">
                         <div className="p-2 rounded bg-docker-blue/15 text-docker-blue">
                           <Hammer className="w-4 h-4 animate-bounce" />
                         </div>
                         <div>
-                          <div className="flex items-center space-x-2">
+                          <div className="flex items-center space-x-2 flex-wrap">
                             <span className="font-bold text-sm text-docker-text">{build.tag}</span>
+                            {build.source === 'buildx' && (
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-docker-blue/15 text-docker-blue border border-docker-blue/30 font-medium">
+                                {build.builderName ? `Buildx: ${build.builderName}` : 'Buildx'}
+                              </span>
+                            )}
+                            {build.source === 'gui' && (
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-medium">
+                                GUI Build
+                              </span>
+                            )}
                             {build.isTempContainer && (
                               <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30">
                                 Intermediate Container
@@ -189,23 +343,41 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center space-x-3 text-xs">
-                        <div className="flex items-center space-x-1 text-docker-muted">
+                      <div className="flex items-center space-x-3 text-xs shrink-0">
+                        <div className="flex items-center space-x-1 text-docker-muted font-mono">
                           <Clock className="w-3.5 h-3.5" />
-                          <span>Started {formatTimeAgo(build.startTime)}</span>
+                          <span>{formatDuration(Math.max(0, nowMs - build.startTime))}</span>
                         </div>
+                        {build.source === 'gui' && onCancelBuild && (
+                          <button
+                            onClick={() => onCancelBuild(build.id)}
+                            className="px-2 py-1 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-[11px] font-medium flex items-center space-x-1 transition"
+                            title="Cancel build"
+                          >
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>Cancel</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
                     {/* Step Progress & Status */}
-                    <div className="px-4 py-3 bg-docker-surface/40 border-b border-docker-border">
-                      <div className="flex items-center justify-between text-xs mb-1.5 font-mono">
-                        <span className="text-docker-blue font-medium truncate max-w-xl">
+                    <div className="px-4 py-3 bg-docker-surface/40 border-b border-docker-border shrink-0">
+                      <div className="flex items-center justify-between text-xs mb-1.5 font-mono gap-3">
+                        <span className="text-docker-blue font-medium truncate">
                           {build.currentStep || 'Building...'}
                         </span>
-                        {stepPercent !== null && (
-                          <span className="text-docker-muted font-semibold">{stepPercent}%</span>
-                        )}
+                        <div className="flex items-center space-x-2 shrink-0 text-docker-muted">
+                          {build.stepTotal !== undefined && build.stepTotal > 0 && (
+                            <span>
+                              {build.stepCurrent ?? 0}/{build.stepTotal} steps
+                              {build.cachedSteps ? ` (${build.cachedSteps} cached)` : ''}
+                            </span>
+                          )}
+                          {stepPercent !== null && (
+                            <span className="font-semibold text-docker-text">{stepPercent}%</span>
+                          )}
+                        </div>
                       </div>
 
                       {stepPercent !== null ? (
@@ -222,37 +394,36 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
                       )}
                     </div>
 
-                    {/* Live Logs Terminal Viewer */}
-                    <div className="bg-[#13171d] p-3 max-h-56 overflow-y-auto font-mono text-[11px] text-zinc-300 space-y-1">
-                      {build.logs.slice(-30).map((log, idx) => (
-                        <div key={idx} className="leading-tight break-all text-zinc-300">
-                          {log}
-                        </div>
-                      ))}
-                    </div>
+                    {/* Live Step-by-Step & Raw Log Viewer */}
+                    <BuildStepsViewer
+                      steps={build.steps}
+                      logs={build.logs}
+                      isActive={true}
+                      fillHeight={isSingleActiveFullHeight}
+                      nowMs={nowMs}
+                      onCopyAll={() => handleCopyLogs(build)}
+                      copiedAll={copiedId === build.id}
+                    />
                   </div>
                 );
               })}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+          </>
+        )}
 
-        {/* Section 2: Completed Builds History */}
-        <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-docker-muted mb-3">
-            Build History ({completedBuilds.length})
-          </div>
-
-          {completedBuilds.length === 0 ? (
-            <div className="bg-docker-card border border-docker-border rounded-lg p-6 text-center text-xs text-docker-muted">
-              No past builds recorded in this session.
-            </div>
-          ) : (
-            <div className="bg-docker-card border border-docker-border rounded-lg overflow-hidden divide-y divide-docker-border/50">
-              {completedBuilds.map((build) => {
+        {activeTab === 'history' && (
+          <>
+            {completedBuilds.length === 0 ? (
+              <div className="bg-docker-card border border-docker-border rounded-lg p-10 text-center text-xs text-docker-muted">
+                No past builds recorded in this session.
+              </div>
+            ) : (
+              <div className="bg-docker-card border border-docker-border rounded-lg overflow-hidden divide-y divide-docker-border/50">
+                {completedBuilds.map((build) => {
                 const isExpanded = expandedBuildId === build.id;
                 const isSuccess = build.status === 'success';
-                const buildLogs = getLogsForBuild(build);
+                const buildDetails = getDetailsForBuild(build);
                 const isLoadingLogs = loadingLogsId === build.id;
 
                 return (
@@ -310,43 +481,24 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Expanded Log Output */}
+                    {/* Expanded Step-by-Step & Raw Log Viewer */}
                     {isExpanded && (
-                      <div className="bg-[#13171d] border-t border-docker-border p-3">
-                        <div className="flex items-center justify-between pb-2 mb-2 border-b border-docker-border/50 text-[11px] text-docker-muted">
-                          <span className="font-mono">
-                            {isLoadingLogs
-                              ? 'Loading build logs from Docker Buildx...'
-                              : `Full Build Log (${buildLogs.length} lines)`}
-                          </span>
-                          <button
-                            onClick={() => handleCopyLogs(build)}
-                            disabled={isLoadingLogs || buildLogs.length === 0}
-                            className="px-2 py-0.5 rounded bg-docker-surface hover:bg-docker-hover text-docker-text flex items-center space-x-1 disabled:opacity-50"
-                          >
-                            {copiedId === build.id ? <Check className="w-3 h-3 text-green-400" /> : <Copy className="w-3 h-3" />}
-                            <span>{copiedId === build.id ? 'Copied' : 'Copy'}</span>
-                          </button>
-                        </div>
-                        <div className="max-h-64 overflow-y-auto font-mono text-[11px] text-zinc-300 space-y-0.5 select-text">
-                          {isLoadingLogs ? (
-                            <div className="text-docker-muted py-2">Loading logs...</div>
-                          ) : (
-                            buildLogs.map((log, idx) => (
-                              <div key={idx} className="leading-snug break-all">
-                                {log}
-                              </div>
-                            ))
-                          )}
-                        </div>
-                      </div>
+                      <BuildStepsViewer
+                        steps={buildDetails.steps}
+                        logs={buildDetails.logs}
+                        isActive={false}
+                        loading={isLoadingLogs}
+                        onCopyAll={() => handleCopyLogs(build)}
+                        copiedAll={copiedId === build.id}
+                      />
                     )}
                   </div>
                 );
               })}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+          </>
+        )}
       </div>
 
       {/* New Build Modal */}
@@ -355,6 +507,7 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
           onClose={() => setShowNewBuildModal(false)}
           onStart={async (payload) => {
             const buildId = await onStartBuild(payload);
+            setActiveTab('active');
             setExpandedBuildId(buildId);
             setShowNewBuildModal(false);
           }}

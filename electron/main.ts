@@ -22,12 +22,14 @@ import {
   VolumeItem,
   NetworkItem,
   BuildItem,
+  BuildDetails,
   RunImageOptions,
   NewBuildPayload,
   ContainerFileItem,
   BatchRemoveFailure,
   BatchRemoveResult,
 } from '../src/types/docker';
+import { BuildKitRawJsonParser } from './buildkitParser';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -41,6 +43,22 @@ const activeLogStreams = new Map<string, any>();
 const activeExecSessions = new Map<string, any>();
 const activeSystemTerminals = new Map<string, ChildProcess>();
 const activeBuildProcesses = new Map<string, ChildProcess>();
+
+interface ActiveBuildxStream {
+  proc: ChildProcess;
+  parser: BuildKitRawJsonParser;
+  buildId: string;
+  ref: string;
+  builderName?: string;
+  throttleTimer: NodeJS.Timeout | null;
+}
+
+const activeBuildxStreams = new Map<string, ActiveBuildxStream>();
+const liveBuildxItems = new Map<string, BuildItem>();
+let buildMonitorTimer: NodeJS.Timeout | null = null;
+let isPollingBuilds = false;
+let cachedRunningBuilders: { builders: string[]; timestamp: number } | null = null;
+const BUILDERS_CACHE_TTL_MS = 30000;
 
 // In-memory builds storage
 const buildsMap = new Map<string, BuildItem>();
@@ -181,6 +199,7 @@ function initDockerClient(connInput: DockerConnectionConfig | string): Docker {
 
   startListeningEvents();
   startAggregateStatsLoop();
+  startBuildMonitorLoop();
   return docker;
 }
 
@@ -440,7 +459,23 @@ function getDockerCliConnectionArgs(): string[] {
   return cliArgs;
 }
 
-function getRunningBuildxBuilders(): Promise<string[]> {
+function isValidBuildxRef(ref: string): boolean {
+  return Boolean(ref && /^[a-zA-Z0-9_./-]+$/.test(ref));
+}
+
+function isValidBuilderName(name: string): boolean {
+  return !name || /^[a-zA-Z0-9_.-]+$/.test(name);
+}
+
+function getRunningBuildxBuilders(forceRefresh = false): Promise<string[]> {
+  if (
+    !forceRefresh &&
+    cachedRunningBuilders &&
+    Date.now() - cachedRunningBuilders.timestamp < BUILDERS_CACHE_TTL_MS
+  ) {
+    return Promise.resolve(cachedRunningBuilders.builders);
+  }
+
   return new Promise((resolve) => {
     const cliArgs = [...getDockerCliConnectionArgs(), 'buildx', 'ls', '--format', 'json'];
     execFile('docker', cliArgs, { timeout: 6000, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
@@ -464,6 +499,7 @@ function getRunningBuildxBuilders(): Promise<string[]> {
           }
         } catch {}
       }
+      cachedRunningBuilders = { builders, timestamp: Date.now() };
       resolve(builders);
     });
   });
@@ -563,11 +599,11 @@ async function getBuildxHistoryBuilds(): Promise<BuildItem[]> {
 function getBuildxHistoryLogs(ref: string, builderName?: string): Promise<string[]> {
   return new Promise((resolve, reject) => {
     const cleanRef = (ref || '').trim();
-    if (!cleanRef || !/^[a-zA-Z0-9_./-]+$/.test(cleanRef)) {
+    if (!isValidBuildxRef(cleanRef)) {
       return reject(new Error('Invalid build reference'));
     }
     const cleanBuilder = (builderName || '').trim();
-    if (cleanBuilder && !/^[a-zA-Z0-9_.-]+$/.test(cleanBuilder)) {
+    if (!isValidBuilderName(cleanBuilder)) {
       return reject(new Error('Invalid builder name'));
     }
 
@@ -588,6 +624,283 @@ function getBuildxHistoryLogs(ref: string, builderName?: string): Promise<string
       resolve(combined.split('\n'));
     });
   });
+}
+
+function getBuildxHistoryDetails(ref: string, builderName?: string): Promise<BuildDetails> {
+  return new Promise((resolve, reject) => {
+    const cleanRef = (ref || '').trim();
+    if (!isValidBuildxRef(cleanRef)) {
+      return reject(new Error('Invalid build reference'));
+    }
+    const cleanBuilder = (builderName || '').trim();
+    if (!isValidBuilderName(cleanBuilder)) {
+      return reject(new Error('Invalid builder name'));
+    }
+
+    const cliArgs = [...getDockerCliConnectionArgs(), 'buildx', 'history', 'logs', '--progress=rawjson'];
+    if (cleanBuilder) {
+      cliArgs.push('--builder', cleanBuilder);
+    }
+    cliArgs.push(cleanRef);
+
+    execFile('docker', cliArgs, { timeout: 20000, maxBuffer: 25 * 1024 * 1024 }, async (err, stdout, stderr) => {
+      const parser = new BuildKitRawJsonParser();
+      if (stdout) parser.feed(stdout);
+      if (stderr) parser.feed(stderr);
+      parser.flush();
+      const snap = parser.getSnapshot();
+
+      if (snap.steps.length > 0) {
+        return resolve({ steps: snap.steps, logs: snap.logs });
+      }
+
+      if (err && !stdout && !stderr) {
+        return reject(err);
+      }
+
+      try {
+        const plainLogs = await getBuildxHistoryLogs(cleanRef, cleanBuilder || undefined);
+        return resolve({ steps: [], logs: plainLogs });
+      } catch {
+        return resolve({
+          steps: [],
+          logs: snap.logs.length > 0 ? snap.logs : ['(No build logs available for this record)'],
+        });
+      }
+    });
+  });
+}
+
+function inspectBuildxRecord(
+  ref: string,
+  builderName?: string
+): Promise<{ context?: string; dockerfile?: string } | null> {
+  return new Promise((resolve) => {
+    const cleanRef = (ref || '').trim();
+    if (!isValidBuildxRef(cleanRef)) return resolve(null);
+    const cleanBuilder = (builderName || '').trim();
+    if (!isValidBuilderName(cleanBuilder)) return resolve(null);
+
+    const cliArgs = [...getDockerCliConnectionArgs(), 'buildx', 'history', 'inspect'];
+    if (cleanBuilder) {
+      cliArgs.push('--builder', cleanBuilder);
+    }
+    cliArgs.push(cleanRef, '--format', 'json');
+
+    execFile('docker', cliArgs, { timeout: 5000, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
+      if (err || !stdout) return resolve(null);
+      try {
+        const parsed = JSON.parse(stdout);
+        return resolve({
+          context: typeof parsed?.Context === 'string' && parsed.Context.trim() ? parsed.Context.trim() : undefined,
+          dockerfile: typeof parsed?.Dockerfile === 'string' && parsed.Dockerfile.trim() ? parsed.Dockerfile.trim() : undefined,
+        });
+      } catch {
+        return resolve(null);
+      }
+    });
+  });
+}
+
+function applySnapshotToBuild(build: BuildItem, parser: BuildKitRawJsonParser) {
+  const snap = parser.getSnapshot();
+  build.steps = snap.steps;
+  build.logs = snap.logs;
+  build.stepCurrent = snap.stepCurrent;
+  build.stepTotal = snap.stepTotal;
+  build.cachedSteps = snap.cachedSteps;
+  if (snap.currentStep) {
+    build.currentStep = snap.currentStep;
+  }
+  if (snap.error) {
+    build.error = snap.error;
+  }
+}
+
+function isDuplicateOfActiveGuiBuild(buildxItem: BuildItem): boolean {
+  for (const gui of buildsMap.values()) {
+    if (gui.source === 'gui' && gui.status === 'building') {
+      if (Math.abs(gui.startTime - buildxItem.startTime) < 15000) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function attachBuildxLogStream(build: BuildItem) {
+  const cleanRef = (build.buildxRef || '').trim();
+  const cleanBuilder = (build.builderName || '').trim();
+  if (!isValidBuildxRef(cleanRef) || !isValidBuilderName(cleanBuilder)) return;
+  if (activeBuildxStreams.has(build.id)) return;
+
+  const liveItem: BuildItem = {
+    ...build,
+    steps: build.steps ? [...build.steps] : [],
+    logs: build.logs ? [...build.logs] : [],
+    currentStep: build.currentStep || 'Connecting to build log stream...',
+  };
+  liveBuildxItems.set(build.id, liveItem);
+  broadcastBuildUpdate({ ...liveItem });
+
+  // Best-effort metadata enrichment (context path & Dockerfile name)
+  inspectBuildxRecord(cleanRef, cleanBuilder || undefined).then((meta) => {
+    if (!meta || !liveBuildxItems.has(build.id)) return;
+    let updated = false;
+    if (meta.context) {
+      liveItem.contextDir = `${meta.context} (${cleanBuilder || 'default'} · ${cleanRef})`;
+      updated = true;
+    }
+    if (meta.dockerfile) {
+      liveItem.dockerfile = meta.dockerfile;
+      updated = true;
+    }
+    if (updated) {
+      broadcastBuildUpdate({ ...liveItem });
+    }
+  }).catch(() => {});
+
+  const cliArgs = [...getDockerCliConnectionArgs(), 'buildx', 'history', 'logs', '--progress=rawjson'];
+  if (cleanBuilder) {
+    cliArgs.push('--builder', cleanBuilder);
+  }
+  cliArgs.push(cleanRef);
+
+  const proc = spawn('docker', cliArgs, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const parser = new BuildKitRawJsonParser();
+
+  const streamEntry: ActiveBuildxStream = {
+    proc,
+    parser,
+    buildId: build.id,
+    ref: cleanRef,
+    builderName: cleanBuilder || undefined,
+    throttleTimer: null,
+  };
+  activeBuildxStreams.set(build.id, streamEntry);
+
+  const scheduleBroadcast = () => {
+    if (streamEntry.throttleTimer) return;
+    streamEntry.throttleTimer = setTimeout(() => {
+      streamEntry.throttleTimer = null;
+      if (!liveBuildxItems.has(build.id)) return;
+      applySnapshotToBuild(liveItem, parser);
+      broadcastBuildUpdate({ ...liveItem });
+    }, 200);
+  };
+
+  const handleChunk = (chunk: Buffer) => {
+    if (parser.feed(chunk)) {
+      scheduleBroadcast();
+    }
+  };
+
+  proc.stdout?.on('data', handleChunk);
+  proc.stderr?.on('data', handleChunk);
+
+  let finalized = false;
+  const finalize = async (code: number | null) => {
+    if (finalized) return;
+    finalized = true;
+
+    if (streamEntry.throttleTimer) {
+      clearTimeout(streamEntry.throttleTimer);
+      streamEntry.throttleTimer = null;
+    }
+    activeBuildxStreams.delete(build.id);
+
+    parser.flush();
+    applySnapshotToBuild(liveItem, parser);
+
+    let finalRecord: BuildItem | undefined;
+    try {
+      const history = await getBuildxHistoryForBuilder(cleanBuilder || undefined);
+      finalRecord = history.find((h) => h.id === build.id || h.buildxRef === cleanRef);
+    } catch {}
+
+    if (finalRecord && finalRecord.status !== 'building') {
+      liveItem.status = finalRecord.status;
+      liveItem.endTime = finalRecord.endTime || Date.now();
+      if (typeof finalRecord.stepTotal === 'number' && finalRecord.stepTotal > (liveItem.stepTotal || 0)) {
+        liveItem.stepTotal = finalRecord.stepTotal;
+        liveItem.stepCurrent = finalRecord.stepCurrent;
+        liveItem.cachedSteps = finalRecord.cachedSteps;
+      }
+    } else {
+      liveItem.status = liveItem.error || (code !== null && code !== 0) ? 'failed' : 'success';
+      liveItem.endTime = Date.now();
+    }
+
+    liveItem.currentStep = liveItem.status === 'success' ? 'Build finished successfully' : 'Build failed';
+    broadcastBuildUpdate({ ...liveItem });
+    liveBuildxItems.delete(build.id);
+  };
+
+  proc.on('error', (err) => {
+    liveItem.error = err.message;
+    finalize(1);
+  });
+
+  proc.on('close', (code) => {
+    finalize(code);
+  });
+}
+
+function startBuildMonitorLoop() {
+  if (buildMonitorTimer) {
+    clearInterval(buildMonitorTimer);
+    buildMonitorTimer = null;
+  }
+
+  const pollBuilds = async () => {
+    if (!docker || !mainWindow || mainWindow.isDestroyed() || isPollingBuilds) return;
+    const isPodmanSocket =
+      currentConfig.type === 'socket' && (currentConfig.socketPath || '').toLowerCase().includes('podman');
+    if (isPodmanSocket) return;
+
+    isPollingBuilds = true;
+    try {
+      const history = await getBuildxHistoryBuilds();
+      const historyById = new Map<string, BuildItem>();
+      for (const b of history) {
+        historyById.set(b.id, b);
+        if (b.status === 'building' && b.buildxRef) {
+          if (isDuplicateOfActiveGuiBuild(b)) continue;
+          if (!activeBuildxStreams.has(b.id)) {
+            attachBuildxLogStream(b);
+          }
+        }
+      }
+
+      // Reconcile any stale live items whose stream has exited or disappeared from history
+      for (const [id, liveItem] of liveBuildxItems.entries()) {
+        const entry = activeBuildxStreams.get(id);
+        const rec = historyById.get(id);
+        if (!entry) {
+          if (rec && rec.status !== 'building') {
+            liveItem.status = rec.status;
+            liveItem.endTime = rec.endTime || Date.now();
+            broadcastBuildUpdate({ ...liveItem });
+          }
+          liveBuildxItems.delete(id);
+        } else if (!rec) {
+          // Record removed from history; stop streaming
+          try { entry.proc.kill('SIGTERM'); } catch {}
+        }
+      }
+    } catch {
+      // ignore transient polling errors
+    } finally {
+      isPollingBuilds = false;
+    }
+  };
+
+  setTimeout(() => {
+    pollBuilds();
+  }, 1000);
+  buildMonitorTimer = setInterval(pollBuilds, 2500);
 }
 
 function getDockerCliStats(): Promise<CliStatItem[]> {
@@ -1063,6 +1376,22 @@ function cleanupAllStreams() {
     try { proc.kill(); } catch {}
   }
   activeBuildProcesses.clear();
+
+  for (const streamEntry of activeBuildxStreams.values()) {
+    if (streamEntry.throttleTimer) {
+      clearTimeout(streamEntry.throttleTimer);
+      streamEntry.throttleTimer = null;
+    }
+    try { streamEntry.proc.kill('SIGTERM'); } catch {}
+  }
+  activeBuildxStreams.clear();
+  liveBuildxItems.clear();
+  cachedRunningBuilders = null;
+
+  if (buildMonitorTimer) {
+    clearInterval(buildMonitorTimer);
+    buildMonitorTimer = null;
+  }
 
   if (eventStream) {
     try { eventStream.destroy(); } catch {}
@@ -2185,7 +2514,13 @@ function setupIpcHandlers() {
     const merged = new Map<string, BuildItem>();
 
     for (const b of buildxBuilds) {
+      if (b.status === 'building' && isDuplicateOfActiveGuiBuild(b)) {
+        continue;
+      }
       merged.set(b.id, b);
+    }
+    for (const [id, b] of liveBuildxItems.entries()) {
+      merged.set(id, { ...b });
     }
     for (const [id, b] of buildsMap.entries()) {
       merged.set(id, b);
@@ -2196,6 +2531,10 @@ function setupIpcHandlers() {
 
   ipcMain.handle('docker:builds:logs', async (_, ref: string, builderName?: string): Promise<string[]> => {
     return await getBuildxHistoryLogs(ref, builderName);
+  });
+
+  ipcMain.handle('docker:builds:details', async (_, ref: string, builderName?: string): Promise<BuildDetails> => {
+    return await getBuildxHistoryDetails(ref, builderName);
   });
 
   ipcMain.handle('docker:builds:select-directory', async () => {
@@ -2251,7 +2590,7 @@ function setupIpcHandlers() {
         ...getDockerCliConnectionArgs(),
         'buildx',
         'build',
-        '--progress=plain',
+        '--progress=rawjson',
         '--load',
         '-t',
         tag,
@@ -2269,34 +2608,21 @@ function setupIpcHandlers() {
       });
       activeBuildProcesses.set(buildId, proc);
 
-      let lineBuffer = '';
+      const parser = new BuildKitRawJsonParser();
+      let throttleTimer: NodeJS.Timeout | null = null;
+
+      const scheduleBroadcast = () => {
+        if (throttleTimer) return;
+        throttleTimer = setTimeout(() => {
+          throttleTimer = null;
+          applySnapshotToBuild(buildItem, parser);
+          broadcastBuildUpdate({ ...buildItem });
+        }, 200);
+      };
+
       const handleOutputChunk = (chunk: Buffer) => {
-        lineBuffer += chunk.toString('utf-8');
-        const lines = lineBuffer.split(/\r?\n/);
-        lineBuffer = lines.pop() || '';
-
-        let updated = false;
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line) continue;
-          buildItem.logs.push(line);
-          updated = true;
-
-          // Parse BuildKit plain progress lines, e.g. "#8 [builder 3/5] RUN npm ci"
-          const bkStepMatch = line.match(/^#\d+\s+\[([^\]]+?)\s+(\d+)\/(\d+)\]\s*(.*)$/);
-          if (bkStepMatch) {
-            buildItem.stepCurrent = parseInt(bkStepMatch[2], 10);
-            buildItem.stepTotal = parseInt(bkStepMatch[3], 10);
-            buildItem.currentStep = `[${bkStepMatch[1]} ${bkStepMatch[2]}/${bkStepMatch[3]}] ${bkStepMatch[4]}`.trim();
-          } else {
-            const bkActionMatch = line.match(/^#\d+\s+(\[[^\]]+\].*|exporting .*|naming to .*)$/);
-            if (bkActionMatch) {
-              buildItem.currentStep = bkActionMatch[1];
-            }
-          }
-        }
-        if (updated) {
-          broadcastBuildUpdate(buildItem);
+        if (parser.feed(chunk)) {
+          scheduleBroadcast();
         }
       };
 
@@ -2304,20 +2630,28 @@ function setupIpcHandlers() {
       proc.stderr?.on('data', handleOutputChunk);
 
       proc.on('error', (err) => {
+        if (throttleTimer) {
+          clearTimeout(throttleTimer);
+          throttleTimer = null;
+        }
         activeBuildProcesses.delete(buildId);
+        parser.flush();
+        applySnapshotToBuild(buildItem, parser);
         buildItem.status = 'failed';
         buildItem.error = err.message;
         buildItem.endTime = Date.now();
         buildItem.logs.push(`Buildx error: ${err.message}`);
-        broadcastBuildUpdate(buildItem);
+        broadcastBuildUpdate({ ...buildItem });
       });
 
       proc.on('close', async (code) => {
-        activeBuildProcesses.delete(buildId);
-        if (lineBuffer.trim()) {
-          buildItem.logs.push(lineBuffer.trim());
-          lineBuffer = '';
+        if (throttleTimer) {
+          clearTimeout(throttleTimer);
+          throttleTimer = null;
         }
+        activeBuildProcesses.delete(buildId);
+        parser.flush();
+        applySnapshotToBuild(buildItem, parser);
 
         if (code === 0) {
           buildItem.status = 'success';
@@ -2328,7 +2662,7 @@ function setupIpcHandlers() {
           buildItem.currentStep = `Build failed (exit code ${code})`;
         }
         buildItem.endTime = Date.now();
-        broadcastBuildUpdate(buildItem);
+        broadcastBuildUpdate({ ...buildItem });
 
         // If Docker Buildx recorded this build in its native history, drop the temporary
         // in-memory copy on next list refresh so it is not shown twice.

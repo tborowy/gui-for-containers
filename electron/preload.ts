@@ -100,6 +100,7 @@ const dockerApi: DockerApi = {
 
   getBuilds: () => ipcRenderer.invoke('docker:builds:list'),
   getBuildLogs: (ref: string, builderName?: string) => ipcRenderer.invoke('docker:builds:logs', ref, builderName),
+  getBuildDetails: (ref: string, builderName?: string) => ipcRenderer.invoke('docker:builds:details', ref, builderName),
   startBuild: (payload: NewBuildPayload) => ipcRenderer.invoke('docker:builds:start', payload),
   cancelBuild: (buildId: string) => ipcRenderer.invoke('docker:builds:cancel', buildId),
   onBuildUpdate: (callback: (build: BuildItem) => void) => {

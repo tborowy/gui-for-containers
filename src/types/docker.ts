@@ -299,6 +299,28 @@ export interface BuildLogLine {
   timestamp: number;
 }
 
+export type BuildStepStatus = 'pending' | 'running' | 'completed' | 'cached' | 'error';
+
+export interface BuildStep {
+  id: string;
+  index: number;
+  name: string;
+  stage?: string;
+  status: BuildStepStatus;
+  startedAt?: number;
+  completedAt?: number;
+  durationMs?: number;
+  cached?: boolean;
+  error?: string;
+  statusText?: string;
+  logs: string[];
+}
+
+export interface BuildDetails {
+  steps: BuildStep[];
+  logs: string[];
+}
+
 export interface BuildItem {
   id: string;
   tag: string;
@@ -312,6 +334,7 @@ export interface BuildItem {
   startTime: number;
   endTime?: number;
   logs: string[];
+  steps?: BuildStep[];
   error?: string;
   isTempContainer?: boolean;
   containerId?: string;

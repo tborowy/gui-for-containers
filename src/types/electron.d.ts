@@ -16,6 +16,7 @@ import {
   VolumeItem,
   NetworkItem,
   BuildItem,
+  BuildDetails,
   NewBuildPayload,
   ContainerFileItem,
   BatchRemoveResult,
@@ -76,6 +77,7 @@ export interface DockerApi {
 
   getBuilds: () => Promise<BuildItem[]>;
   getBuildLogs: (ref: string, builderName?: string) => Promise<string[]>;
+  getBuildDetails: (ref: string, builderName?: string) => Promise<BuildDetails>;
   startBuild: (payload: NewBuildPayload) => Promise<{ buildId: string }>;
   cancelBuild: (buildId: string) => Promise<void>;
   onBuildUpdate: (callback: (build: BuildItem) => void) => () => void;
