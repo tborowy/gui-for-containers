@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Hammer,
   Plus,
@@ -7,6 +7,7 @@ import {
   XCircle,
   Clock,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   RefreshCw,
   X,
@@ -21,9 +22,30 @@ import { ReclaimableBar } from '../resources/ReclaimableBar';
 import { BuildStepsViewer } from './BuildStepsViewer';
 
 type BuildsTab = 'active' | 'history';
+type HistoryStatusFilter = 'all' | 'success' | 'failed';
+
+const PAGE_SIZE_OPTIONS = [10, 15, 25, 50] as const;
+
+function getPageItems(current: number, total: number): Array<number | 'ellipsis'> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const items: Array<number | 'ellipsis'> = [1];
+  const left = Math.max(2, current - 1);
+  const right = Math.min(total - 1, current + 1);
+
+  if (left > 2) items.push('ellipsis');
+  for (let p = left; p <= right; p++) {
+    items.push(p);
+  }
+  if (right < total - 1) items.push('ellipsis');
+  items.push(total);
+  return items;
+}
 
 interface BuildsViewProps {
   builds: BuildItem[];
+  searchQuery?: string;
   diskUsageCategory?: DiskUsageCategory;
   diskUsageLoading?: boolean;
   onRefresh: () => void;
@@ -34,6 +56,7 @@ interface BuildsViewProps {
 
 export const BuildsView: React.FC<BuildsViewProps> = ({
   builds,
+  searchQuery = '',
   diskUsageCategory,
   diskUsageLoading,
   onRefresh,
@@ -44,6 +67,9 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
   const [activeTab, setActiveTab] = useState<BuildsTab>(() =>
     builds.some((b) => b.status === 'building') ? 'active' : 'history'
   );
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<HistoryStatusFilter>('all');
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState<number>(15);
   const [showNewBuildModal, setShowNewBuildModal] = useState(false);
   const [expandedBuildId, setExpandedBuildId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -52,7 +78,57 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const activeBuilds = builds.filter((b) => b.status === 'building');
-  const completedBuilds = builds.filter((b) => b.status !== 'building');
+  const completedBuilds = useMemo(
+    () => builds.filter((b) => b.status !== 'building'),
+    [builds]
+  );
+
+  const historyCounts = useMemo(() => {
+    let success = 0;
+    let failed = 0;
+    for (const b of completedBuilds) {
+      if (b.status === 'success') success += 1;
+      else failed += 1;
+    }
+    return { all: completedBuilds.length, success, failed };
+  }, [completedBuilds]);
+
+  const filteredCompletedBuilds = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return completedBuilds.filter((b) => {
+      if (historyStatusFilter !== 'all' && b.status !== historyStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        b.tag.toLowerCase().includes(q) ||
+        b.contextDir.toLowerCase().includes(q) ||
+        (b.builderName || '').toLowerCase().includes(q) ||
+        (b.buildxRef || '').toLowerCase().includes(q)
+      );
+    });
+  }, [completedBuilds, historyStatusFilter, searchQuery]);
+
+  const totalHistoryCount = filteredCompletedBuilds.length;
+  const totalPages = Math.max(1, Math.ceil(totalHistoryCount / historyPageSize));
+  const safePage = Math.min(historyPage, totalPages);
+  const pageStartIndex = (safePage - 1) * historyPageSize;
+  const paginatedCompletedBuilds = useMemo(
+    () => filteredCompletedBuilds.slice(pageStartIndex, pageStartIndex + historyPageSize),
+    [filteredCompletedBuilds, pageStartIndex, historyPageSize]
+  );
+  const pageEndIndex = Math.min(pageStartIndex + paginatedCompletedBuilds.length, totalHistoryCount);
+
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [historyStatusFilter, historyPageSize, searchQuery]);
+
+  useEffect(() => {
+    if (historyPage > totalPages) {
+      setHistoryPage(totalPages);
+    }
+  }, [historyPage, totalPages]);
+
   const isSingleActiveFullHeight = activeTab === 'active' && activeBuilds.length === 1;
   const prevActiveCountRef = useRef(activeBuilds.length);
 
@@ -258,6 +334,8 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
                     <button
                       onClick={() => {
                         const latest = completedBuilds[0];
+                        setHistoryStatusFilter('all');
+                        setHistoryPage(1);
                         setActiveTab('history');
                         if (latest && expandedBuildId !== latest.id) {
                           handleToggleExpand(latest);
@@ -277,6 +355,8 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
                     <button
                       onClick={() => {
                         const latest = completedBuilds[0];
+                        setHistoryStatusFilter('all');
+                        setHistoryPage(1);
                         setActiveTab('history');
                         if (latest && expandedBuildId !== latest.id) {
                           handleToggleExpand(latest);
@@ -413,91 +493,212 @@ export const BuildsView: React.FC<BuildsViewProps> = ({
         )}
 
         {activeTab === 'history' && (
-          <>
+          <div className="space-y-3">
+            {/* History Filter & Page Size Toolbar */}
+            {completedBuilds.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center space-x-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'All', count: historyCounts.all },
+                      { id: 'success', label: 'Success', count: historyCounts.success },
+                      { id: 'failed', label: 'Failed', count: historyCounts.failed },
+                    ] as const
+                  ).map((f) => {
+                    const active = historyStatusFilter === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        onClick={() => setHistoryStatusFilter(f.id)}
+                        className={`px-2.5 py-1 rounded-md border text-[11px] font-medium flex items-center space-x-1.5 transition ${
+                          active
+                            ? f.id === 'success'
+                              ? 'bg-green-500/15 border-green-500/40 text-green-400'
+                              : f.id === 'failed'
+                              ? 'bg-red-500/15 border-red-500/40 text-red-400'
+                              : 'bg-docker-blue/15 border-docker-blue/40 text-docker-blue'
+                            : 'bg-docker-card border-docker-border text-docker-muted hover:text-docker-text hover:bg-docker-hover/60'
+                        }`}
+                      >
+                        <span>{f.label}</span>
+                        <span className="text-[10px] opacity-80 font-mono">{f.count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center space-x-3 text-[11px] text-docker-muted">
+                  <span className="font-mono">
+                    {totalHistoryCount === 0
+                      ? '0 results'
+                      : `Showing ${pageStartIndex + 1}–${pageEndIndex} of ${totalHistoryCount}`}
+                  </span>
+                  <label className="flex items-center space-x-1.5">
+                    <span>Per page</span>
+                    <select
+                      value={historyPageSize}
+                      onChange={(e) => setHistoryPageSize(Number(e.target.value))}
+                      className="bg-docker-card border border-docker-border rounded px-2 py-1 text-[11px] text-docker-text focus:outline-none focus:border-docker-blue"
+                    >
+                      {PAGE_SIZE_OPTIONS.map((size) => (
+                        <option key={size} value={size}>
+                          {size}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
+            )}
+
             {completedBuilds.length === 0 ? (
               <div className="bg-docker-card border border-docker-border rounded-lg p-10 text-center text-xs text-docker-muted">
                 No past builds recorded in this session.
               </div>
+            ) : filteredCompletedBuilds.length === 0 ? (
+              <div className="bg-docker-card border border-docker-border rounded-lg p-8 text-center text-xs text-docker-muted space-y-2">
+                <div>No builds match the current filter or search query.</div>
+                {historyStatusFilter !== 'all' && (
+                  <button
+                    onClick={() => setHistoryStatusFilter('all')}
+                    className="text-docker-blue hover:underline text-[11px]"
+                  >
+                    Clear status filter
+                  </button>
+                )}
+              </div>
             ) : (
-              <div className="bg-docker-card border border-docker-border rounded-lg overflow-hidden divide-y divide-docker-border/50">
-                {completedBuilds.map((build) => {
-                const isExpanded = expandedBuildId === build.id;
-                const isSuccess = build.status === 'success';
-                const buildDetails = getDetailsForBuild(build);
-                const isLoadingLogs = loadingLogsId === build.id;
+              <>
+                <div className="bg-docker-card border border-docker-border rounded-lg overflow-hidden divide-y divide-docker-border/50">
+                  {paginatedCompletedBuilds.map((build) => {
+                    const isExpanded = expandedBuildId === build.id;
+                    const isSuccess = build.status === 'success';
+                    const buildDetails = getDetailsForBuild(build);
+                    const isLoadingLogs = loadingLogsId === build.id;
 
-                return (
-                  <div key={build.id}>
-                    <div
-                      onClick={() => handleToggleExpand(build)}
-                      className="px-4 py-3 flex items-center justify-between hover:bg-docker-hover/50 cursor-pointer transition select-none"
-                    >
-                      <div className="flex items-center space-x-3">
-                        <button className="text-docker-muted">
-                          {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-                        </button>
+                    return (
+                      <div key={build.id}>
+                        <div
+                          onClick={() => handleToggleExpand(build)}
+                          className="px-4 py-3 flex items-center justify-between hover:bg-docker-hover/50 cursor-pointer transition select-none"
+                        >
+                          <div className="flex items-center space-x-3">
+                            <button className="text-docker-muted">
+                              {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                            </button>
 
-                        {isSuccess ? (
-                          <CheckCircle2 className="w-4 h-4 text-green-400" />
-                        ) : (
-                          <XCircle className="w-4 h-4 text-red-400" />
-                        )}
+                            {isSuccess ? (
+                              <CheckCircle2 className="w-4 h-4 text-green-400" />
+                            ) : (
+                              <XCircle className="w-4 h-4 text-red-400" />
+                            )}
 
-                        <div>
-                          <div className="flex items-center space-x-2">
-                            <span className="font-semibold text-xs text-docker-text">{build.tag}</span>
-                            <span
-                              className={`text-[10px] px-1.5 py-0.2 rounded font-semibold uppercase ${
-                                isSuccess
-                                  ? 'bg-green-500/20 text-green-400'
-                                  : 'bg-red-500/20 text-red-400'
-                              }`}
-                            >
-                              {build.status}
-                            </span>
-                            {build.source === 'buildx' && (
-                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-docker-blue/15 text-docker-blue font-medium">
-                                {build.builderName ? `Buildx: ${build.builderName}` : 'Buildx'}
+                            <div>
+                              <div className="flex items-center space-x-2">
+                                <span className="font-semibold text-xs text-docker-text">{build.tag}</span>
+                                <span
+                                  className={`text-[10px] px-1.5 py-0.2 rounded font-semibold uppercase ${
+                                    isSuccess
+                                      ? 'bg-green-500/20 text-green-400'
+                                      : 'bg-red-500/20 text-red-400'
+                                  }`}
+                                >
+                                  {build.status}
+                                </span>
+                                {build.source === 'buildx' && (
+                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-docker-blue/15 text-docker-blue font-medium">
+                                    {build.builderName ? `Buildx: ${build.builderName}` : 'Buildx'}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-docker-muted font-mono truncate max-w-md mt-0.5">
+                                {build.contextDir}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center space-x-4 text-xs text-docker-muted">
+                            {build.stepTotal !== undefined && (
+                              <span>
+                                {build.stepCurrent ?? build.stepTotal}/{build.stepTotal} steps
+                                {build.cachedSteps ? ` (${build.cachedSteps} cached)` : ''}
                               </span>
                             )}
-                          </div>
-                          <div className="text-[11px] text-docker-muted font-mono truncate max-w-md mt-0.5">
-                            {build.contextDir}
+                            {build.endTime && (
+                              <span>Duration: {formatDuration(build.endTime - build.startTime)}</span>
+                            )}
+                            <span>{formatTimeAgo(build.startTime)}</span>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="flex items-center space-x-4 text-xs text-docker-muted">
-                        {build.stepTotal !== undefined && (
-                          <span>
-                            {build.stepCurrent ?? build.stepTotal}/{build.stepTotal} steps
-                            {build.cachedSteps ? ` (${build.cachedSteps} cached)` : ''}
+                        {/* Expanded Step-by-Step & Raw Log Viewer */}
+                        {isExpanded && (
+                          <BuildStepsViewer
+                            steps={buildDetails.steps}
+                            logs={buildDetails.logs}
+                            isActive={false}
+                            loading={isLoadingLogs}
+                            onCopyAll={() => handleCopyLogs(build)}
+                            copiedAll={copiedId === build.id}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Pagination Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-docker-muted">
+                  <span className="font-mono">
+                    Showing {pageStartIndex + 1}–{pageEndIndex} of {totalHistoryCount} builds
+                    {totalPages > 1 ? ` · Page ${safePage} of ${totalPages}` : ''}
+                  </span>
+
+                  {totalPages > 1 && (
+                    <div className="flex items-center space-x-1">
+                      <button
+                        onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                        disabled={safePage <= 1}
+                        className="px-2 py-1 rounded bg-docker-card hover:bg-docker-hover border border-docker-border text-docker-text flex items-center space-x-1 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        <span>Prev</span>
+                      </button>
+
+                      {getPageItems(safePage, totalPages).map((item, idx) =>
+                        item === 'ellipsis' ? (
+                          <span key={`e-${idx}`} className="px-1.5 text-docker-muted">
+                            …
                           </span>
-                        )}
-                        {build.endTime && (
-                          <span>Duration: {formatDuration(build.endTime - build.startTime)}</span>
-                        )}
-                        <span>{formatTimeAgo(build.startTime)}</span>
-                      </div>
-                    </div>
+                        ) : (
+                          <button
+                            key={item}
+                            onClick={() => setHistoryPage(item)}
+                            className={`min-w-[26px] px-2 py-1 rounded border font-mono transition ${
+                              item === safePage
+                                ? 'bg-docker-blue/20 border-docker-blue/50 text-docker-blue font-semibold'
+                                : 'bg-docker-card hover:bg-docker-hover border-docker-border text-docker-muted hover:text-docker-text'
+                            }`}
+                          >
+                            {item}
+                          </button>
+                        )
+                      )}
 
-                    {/* Expanded Step-by-Step & Raw Log Viewer */}
-                    {isExpanded && (
-                      <BuildStepsViewer
-                        steps={buildDetails.steps}
-                        logs={buildDetails.logs}
-                        isActive={false}
-                        loading={isLoadingLogs}
-                        onCopyAll={() => handleCopyLogs(build)}
-                        copiedAll={copiedId === build.id}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-              </div>
+                      <button
+                        onClick={() => setHistoryPage((p) => Math.min(totalPages, p + 1))}
+                        disabled={safePage >= totalPages}
+                        className="px-2 py-1 rounded bg-docker-card hover:bg-docker-hover border border-docker-border text-docker-text flex items-center space-x-1 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                      >
+                        <span>Next</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
-          </>
+          </div>
         )}
       </div>
 

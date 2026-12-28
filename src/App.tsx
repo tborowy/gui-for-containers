@@ -462,6 +462,7 @@ export const App: React.FC = () => {
           {currentView === 'builds' && (
             <BuildsView
               builds={builds}
+              searchQuery={searchQuery}
               diskUsageCategory={diskUsage?.buildCache}
               diskUsageLoading={diskUsageLoading}
               onRefresh={() => {
